@@ -93,14 +93,16 @@
                           patched $ match @*store
                             (:some current) (patch-twig current changes)
                             (:none) (patch-twig nil changes)
-                        reset! *store $ if (nil? patched) None $ Some
-                          decode-map-as patched $ Map Tag Dynamic
+                        reset! *store $ if
+                          .none? $ nil->option patched
+                          , None $ Some
+                            decode-map-as patched $ Map Tag Dynamic
                     _ $ println "|unknown server data kind:" data
                   println "|unknown server data kind:" data
               (:none) (println "|unknown server data kind:" data)
             , &unit
           :examples $ []
-          :schema $ quote $ Fn (Map Tag Dynamic) (-> Unit) (:features :io :js-ffi :state)
+          :schema $ quote $ Fn (Map Tag Dynamic) (-> Unit) (:features :io :js-ffi :state) (:open :decode)
         'reload! $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn reload! ()
             if
@@ -175,10 +177,15 @@
               (:some fields)
                 let
                     state $ schema/decode-nullable-field states :data $ fn (value)
-                      if (nil? value) (ContainerState :demo |) (decode-map-as value 'app.comp.container/ContainerState)
+                      if
+                        .none? $ nil->option value
+                        ContainerState :demo |
+                        decode-map-as value 'app.comp.container/ContainerState
                     logged-in? $ schema/decode-nullable-field fields :logged-in? $ fn (value) (decode-map-as value 'Bool)
                     router $ schema/decode-nullable-field fields :router $ fn (value)
-                      if (nil? value) ({})
+                      if
+                        .none? $ nil->option value
+                        {}
                         decode-map-as value $ Map Tag Dynamic
                     route $ schema/decode-optional-field router :name $ fn (value) (decode-map-as value 'Tag)
                   div
@@ -221,7 +228,7 @@
                         match (get info :id)
                           (:some id)
                             when
-                              not $ nil? id
+                              not $ .none? $ nil->option id
                               d! $ app.schema/ClientOp :session/remove-message $ decode-map-as id String
                           (:none) &unit
                     if dev?
@@ -367,7 +374,9 @@
           :code $ quote $ defn read-login-state (states)
             match (get states :data)
               (:some raw-state)
-                if (nil? raw-state) initial-state $ decode-map-as raw-state 'app.comp.login/LoginState
+                if
+                  .none? $ nil->option raw-state
+                  , initial-state $ decode-map-as raw-state 'app.comp.login/LoginState
               (:none) initial-state
           :examples $ []
           :schema $ quote $ Fn (Map Dynamic Dynamic) (-> LoginState)
@@ -617,7 +626,7 @@
                 if (struct? raw) (&struct:to-map raw) raw
                 , 'app.schema/Credentials
           :examples $ []
-          :schema $ quote $ Fn Input (-> Credentials) (:generics Input)
+          :schema $ quote $ Fn Input (-> Credentials) (:generics Input) (:open :decode)
         'decode-database $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn decode-database (raw)
             let
@@ -659,7 +668,9 @@
             filter-map-kv
               decode-map-as raw $ Map Number Dynamic
               fn (id value)
-                MapEntryDecision :keep id $ if (nil? value) None $ Some (decode-map-as value 'String)
+                MapEntryDecision :keep id $ if
+                  .none? $ nil->option value
+                  , None $ Some (decode-map-as value 'String)
           :examples $ []
           :schema $ quote $ Fn Input
             -> $ Map Number $ Option String
@@ -690,13 +701,15 @@
               :router/change $ ServerOp :router/change $ decode-map-as data (Map Tag Dynamic)
               _ $ ServerOp :unknown kind data
           :examples $ []
-          :schema $ quote $ Fn Tag Payload (-> ServerOp) (:generics Payload)
+          :schema $ quote $ Fn Tag Payload (-> ServerOp) (:generics Payload) (:open :decode)
         'decode-optional-field $ %{} 'CodeEntry
           :doc "|Decode legacy missing/nil wire fields into typed Option, invoking the payload decoder only for present non-nil values. A nullability normalization at the legacy Map boundary, not a cast or a new fallback value."
           :code $ quote $ defn decode-optional-field (fields field decoder)
             match (get fields field)
               (:some value)
-                if (nil? value) None $ Some $ decoder value
+                if
+                  .none? $ nil->option value
+                  , None $ Some $ decoder value
               (:none) None
           :examples $ []
           :schema $ quote $ Fn (Map K Dynamic) K
@@ -738,7 +751,7 @@
                     , nil
               raise |Expected-a-Reel-operation
           :examples $ []
-          :schema $ quote $ Fn Input (-> ServerOp) (:generics Input)
+          :schema $ quote $ Fn Input (-> ServerOp) (:generics Input) (:open :decode)
         'decode-session $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn decode-session (raw)
             let
@@ -908,7 +921,7 @@
                     println "|unknown action:" action
             , &unit
           :examples $ []
-          :schema $ quote $ Fn Number String (-> Unit) (:features :io :state)
+          :schema $ quote $ Fn Number String (-> Unit) (:features :io :state) (:open :decode)
         'on-exit! $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn on-exit! () (persist-db!) (; println "|exit code is...") (quit! 0)
           :examples $ []
