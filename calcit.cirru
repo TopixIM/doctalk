@@ -11,6 +11,10 @@
       :feature-policy $ {}
       :modules $ [] |recollect/ |cumulo-util.calcit/ |cumulo-reel.calcit/ |calcit.std/ |calcit-wss/
       :type-slots $ {}
+    :wasi-server $ {} (:description |) (:init-fn 'app.wasi-server/main!) (:mode :native) (:reload-fn 'app.wasi-server/reload!) (:target :wasm)
+      :feature-policy $ {}
+      :modules $ [] |recollect/ |calcit.std/ |cumulo-reel.calcit/
+      :type-slots $ {}
   :files $ {}
     'app.client $ %{} 'FileEntry
       :defs $ {}
@@ -1288,3 +1292,919 @@
           :require
             cumulo-util.core :refer $ find-first
             calcit.std.hash :refer $ md5
+    'app.wasi-model $ %{} 'FileEntry
+      :defs $ {}
+        'ApplyOutcome $ %{} 'CodeEntry
+          :doc "|Result of applying one operation to DoctalkDb, flagging whether persisted storage changed"
+          :code $ quote $ defstruct ApplyOutcome (:db app.wasi-model/DoctalkDb) (:dirty Bool)
+          :examples $ []
+          :schema $ quote StructDef
+        'CredentialsPair $ %{} 'CodeEntry (:doc "|Decoded username and password pair")
+          :code $ quote $ defstruct CredentialsPair (:username String) (:password String)
+          :examples $ []
+          :schema $ quote StructDef
+        'DoctalkDb $ %{} 'CodeEntry
+          :doc "|Closed root application database state for Doctalk"
+          :code $ quote $ defstruct DoctalkDb
+            :sessions $ Map Number app.wasi-model/SessionRecord
+            :users $ Map String app.wasi-model/UserRecord
+            :pages $ Map String String
+          :examples $ []
+          :schema $ quote StructDef
+        'MessageRecord $ %{} 'CodeEntry (:doc "|Transient session feedback notification record")
+          :code $ quote $ defstruct MessageRecord (:id String) (:text String)
+          :examples $ []
+          :schema $ quote StructDef
+        'RouterState $ %{} 'CodeEntry (:doc "|Session client route state")
+          :code $ quote $ defstruct RouterState (:name Tag)
+            :title $ Option String
+            :data $ Option String
+          :examples $ []
+          :schema $ quote StructDef
+        'SessionRecord $ %{} 'CodeEntry (:doc "|Connected client session record")
+          :code $ quote $ defstruct SessionRecord (:id Number)
+            :user-id $ Option String
+            :nickname $ Option String
+            :router app.wasi-model/RouterState
+            :messages $ Map String app.wasi-model/MessageRecord
+          :examples $ []
+          :schema $ quote StructDef
+        'UserRecord $ %{} 'CodeEntry (:doc "|Persisted user account record")
+          :code $ quote $ defstruct UserRecord (:id String) (:name String)
+            :nickname $ Option String
+            :avatar $ Option String
+            :password String
+          :examples $ []
+          :schema $ quote StructDef
+        'WireOp $ %{} 'CodeEntry
+          :doc "|Closed client wire operation matching Doctalk ws-edn protocol"
+          :code $ quote $ defenum WireOp (:session/remove-message String) (:user/log-in String String) (:user/sign-up String String) (:user/log-out) (:router/change app.wasi-model/RouterState)
+          :examples $ []
+          :schema $ quote EnumDef
+        'apply-connect $ %{} 'CodeEntry (:doc "|Register a new session in DoctalkDb")
+          :code $ quote $ defn apply-connect (db sid)
+            ApplyOutcome :db
+              assoc db :sessions $ assoc (:sessions db) sid $ empty-session sid
+              , :dirty false
+          :examples $ []
+          :schema $ quote $ Fn DoctalkDb Number (-> ApplyOutcome)
+        'apply-disconnect $ %{} 'CodeEntry (:doc "|Remove a closed session from DoctalkDb")
+          :code $ quote $ defn apply-disconnect (db sid)
+            ApplyOutcome :db
+              assoc db :sessions $ dissoc (:sessions db) sid
+              , :dirty false
+          :examples $ []
+          :schema $ quote $ Fn DoctalkDb Number (-> ApplyOutcome)
+        'apply-session-remove-message $ %{} 'CodeEntry (:doc "|Dismiss a feedback message from session")
+          :code $ quote $ defn apply-session-remove-message (db mid sid)
+            let
+                sess $ .unwrap-or
+                  &map:get (:sessions db) sid
+                  empty-session sid
+                next-sess $ assoc sess :messages $ dissoc (:messages sess) mid
+              ApplyOutcome :db
+                assoc db :sessions $ assoc (:sessions db) sid next-sess
+                , :dirty false
+          :examples $ []
+          :schema $ quote $ Fn DoctalkDb String Number (-> ApplyOutcome)
+        'apply-user-log-in $ %{} 'CodeEntry
+          :doc "|Authenticate session against stored user and calcit.std.pure/md5 password digest"
+          :code $ quote $ defn apply-user-log-in (db username password sid op-id)
+            let
+                sess $ .unwrap-or
+                  &map:get (:sessions db) sid
+                  empty-session sid
+                next-sess $ match
+                  find-user-by-name (:users db) username
+                  (:none)
+                    assoc sess :messages $ assoc (:messages sess) op-id $ MessageRecord :id op-id :text (&str:concat "|No user named: " username)
+                  (:some user)
+                    if
+                      &= (std-pure/md5 password) (:password user)
+                      assoc sess :user-id $ Some $ :id user
+                      assoc sess :messages $ assoc (:messages sess) op-id $ MessageRecord :id op-id :text (&str:concat "|Wrong password for " username)
+              ApplyOutcome :db
+                assoc db :sessions $ assoc (:sessions db) sid next-sess
+                , :dirty false
+          :examples $ []
+          :schema $ quote $ Fn DoctalkDb String String Number String (-> ApplyOutcome)
+        'apply-user-log-out $ %{} 'CodeEntry (:doc "|Clear authenticated user on session")
+          :code $ quote $ defn apply-user-log-out (db sid)
+            let
+                sess $ .unwrap-or
+                  &map:get (:sessions db) sid
+                  empty-session sid
+                next-sess $ assoc sess :user-id None
+              ApplyOutcome :db
+                assoc db :sessions $ assoc (:sessions db) sid next-sess
+                , :dirty false
+          :examples $ []
+          :schema $ quote $ Fn DoctalkDb Number (-> ApplyOutcome)
+        'apply-user-sign-up $ %{} 'CodeEntry
+          :doc "|Register a new user with calcit.std.pure/md5 digest"
+          :code $ quote $ defn apply-user-sign-up (db username password sid op-id)
+            let
+                sess $ .unwrap-or
+                  &map:get (:sessions db) sid
+                  empty-session sid
+              match
+                find-user-by-name (:users db) username
+                (:some _)
+                  let
+                      next-sess $ assoc sess :messages $ assoc (:messages sess) op-id
+                        MessageRecord :id op-id :text $ &str:concat "|Name is taken: " username
+                    ApplyOutcome :db
+                      assoc db :sessions $ assoc (:sessions db) sid next-sess
+                      , :dirty false
+                (:none)
+                  let
+                      new-user $ UserRecord :id op-id :name username :nickname (Some username) :avatar None :password $ std-pure/md5 password
+                      next-sess $ assoc sess :user-id $ Some op-id
+                      next-sessions $ assoc (:sessions db) sid next-sess
+                      next-users $ assoc (:users db) op-id new-user
+                      next-db $ DoctalkDb :sessions next-sessions :users next-users :pages $ :pages db
+                    ApplyOutcome :db next-db :dirty true
+          :examples $ []
+          :schema $ quote $ Fn DoctalkDb String String Number String (-> ApplyOutcome)
+        'apply-wire-op $ %{} 'CodeEntry
+          :doc "|Apply closed WireOp to DoctalkDb returning ApplyOutcome"
+          :code $ quote $ defn apply-wire-op (db op sid op-id _op-time)
+            match op
+              (:session/remove-message id) (apply-session-remove-message db id sid)
+              (:user/log-in username password) (apply-user-log-in db username password sid op-id)
+              (:user/sign-up username password) (apply-user-sign-up db username password sid op-id)
+              (:user/log-out) (apply-user-log-out db sid)
+              (:router/change router)
+                let
+                    sess $ .unwrap-or
+                      &map:get (:sessions db) sid
+                      empty-session sid
+                    next-sess $ assoc sess :router router
+                  ApplyOutcome :db
+                    assoc db :sessions $ assoc (:sessions db) sid next-sess
+                    , :dirty false
+          :examples $ []
+          :schema $ quote $ Fn DoctalkDb WireOp Number String Number (-> ApplyOutcome)
+        'apply-wire-op-db $ %{} 'CodeEntry
+          :doc "|Pure DoctalkDb reducer adapter compatible with cumulo-reel.core/reel-reducer-pure"
+          :code $ quote $ defn apply-wire-op-db (db op sid op-id op-time)
+            :db $ apply-wire-op db op sid op-id op-time
+          :examples $ []
+          :schema $ quote $ Fn DoctalkDb WireOp Number String Number (-> DoctalkDb)
+        'cat $ %{} 'CodeEntry (:doc "|Concatenate a list of strings")
+          :code $ quote $ defn cat (xs)
+            foldl xs | $ fn (acc item) (&str:concat acc item)
+          :examples $ []
+          :schema $ quote $ Fn (List String) (-> String)
+        'default-router $ %{} 'CodeEntry (:doc "|Default initial router state")
+          :code $ quote $ defn default-router () (RouterState :name :home :title None :data None)
+          :examples $ []
+          :schema $ quote $ Fn (-> RouterState)
+        'diff-client-twig $ %{} 'CodeEntry
+          :doc "|Diff previous TwigVal option against next TwigVal and emit :patch ws-edn frame"
+          :code $ quote $ defn diff-client-twig (prev? next-view)
+            let
+                changes $ match prev?
+                  (:none)
+                    [] $ edn-diff/TwigChange :replace next-view
+                  (:some prev-view) (edn-diff/diff-twig-val prev-view next-view)
+              if
+                &= 0 $ &list:count changes
+                , None $ Some $ edn-diff/format-patch-frame changes
+          :examples $ []
+          :schema $ quote $ Fn (Option edn-diff/TwigVal) edn-diff/TwigVal
+            -> $ Option String
+        'empty-db $ %{} 'CodeEntry (:doc "|Construct empty DoctalkDb")
+          :code $ quote $ defn empty-db ()
+            DoctalkDb :sessions ({}) :users ({}) :pages $ {}
+          :examples $ []
+          :schema $ quote $ Fn (-> DoctalkDb)
+        'empty-session $ %{} 'CodeEntry
+          :doc "|Construct fresh disconnected SessionRecord for sid"
+          :code $ quote $ defn empty-session (sid)
+            SessionRecord :id sid :user-id None :nickname None :router (default-router) :messages $ {}
+          :examples $ []
+          :schema $ quote $ Fn Number (-> SessionRecord)
+        'find-user-by-name $ %{} 'CodeEntry (:doc "|Find UserRecord matching username")
+          :code $ quote $ defn find-user-by-name (users username)
+            &map:fold-kv users None $ fn (acc _k user)
+              match acc
+                (:some _) acc
+                (:none)
+                  if
+                    &= (:name user) username
+                    Some user
+                    , None
+          :examples $ []
+          :schema $ quote $ Fn (Map String UserRecord) String
+            -> $ Option UserRecord
+        'fmt-db-snapshot $ %{} 'CodeEntry
+          :doc "|Format DoctalkDb users and pages into doctalk.cirru compatible Cirru EDN"
+          :code $ quote $ defn fmt-db-snapshot (db)
+            let
+                user-entries $ &map:fold-kv (:users db) ([])
+                  fn (acc uid u)
+                    append acc $ &str:concat "|(" $ &str:concat (cirru/fmt-str uid)
+                      &str:concat "| " $ &str:concat (fmt-user-record u) "|)"
+                users-body $ if
+                  &= (&list:count user-entries) 0
+                  , "|({})" $ &str:concat "|({} "
+                    &str:concat (join-spaces user-entries) "|)"
+              cat $ [] "|{} (:sessions ({})) (:users " users-body "|) (:pages "
+                fmt-pages-map $ :pages db
+                , "|)\n"
+          :examples $ []
+          :schema $ quote $ Fn DoctalkDb (-> String)
+        'fmt-pages-map $ %{} 'CodeEntry
+          :doc "|Format Map String String pages as plain {} Cirru EDN map"
+          :code $ quote $ defn fmt-pages-map (m)
+            let
+                entries $ &map:fold-kv m ([])
+                  fn (acc k v)
+                    append acc $ &str:concat "|(" $ &str:concat (cirru/fmt-str k)
+                      &str:concat "| " $ &str:concat (cirru/fmt-str v) "|)"
+              if
+                &= (&list:count entries) 0
+                , "|({})" $ &str:concat "|({} " $ &str:concat (join-spaces entries) "|)"
+          :examples $ []
+          :schema $ quote $ Fn (Map String String) (-> String)
+        'fmt-user-record $ %{} 'CodeEntry
+          :doc "|Format UserRecord as plain {} Cirru EDN map for persistence"
+          :code $ quote $ defn fmt-user-record (u)
+            cat $ [] "|({} (:id "
+              cirru/fmt-str $ :id u
+              , "|) (:name "
+                cirru/fmt-str $ :name u
+                , "|) (:nickname "
+                  cirru/fmt-opt-str $ :nickname u
+                  , "|) (:avatar "
+                    cirru/fmt-opt-str $ :avatar u
+                    , "|) (:password "
+                      cirru/fmt-str $ :password u
+                      , "|))"
+          :examples $ []
+          :schema $ quote $ Fn UserRecord (-> String)
+        'join-spaces $ %{} 'CodeEntry (:doc "|Join a list of strings with single spaces")
+          :code $ quote $ defn join-spaces (xs)
+            foldl xs | $ fn (acc item)
+              if (&= acc |) item $ &str:concat acc $ &str:concat "| " item
+          :examples $ []
+          :schema $ quote $ Fn (List String) (-> String)
+        'parse-credentials-pair $ %{} 'CodeEntry
+          :doc "|Decode [username password] pair from EdnDoc index"
+          :code $ quote $ defn parse-credentials-pair (doc idx)
+            match (cirru/as-vec doc idx)
+              (:err msg) (Result :err msg)
+              (:ok xs)
+                if
+                  &< (&list:count xs) 2
+                  Result :err "|Credentials list requires username and password"
+                  match
+                    cirru/as-string doc $ &list:nth xs 0
+                    (:err msg) (Result :err msg)
+                    (:ok u)
+                      match
+                        cirru/as-string doc $ &list:nth xs 1
+                        (:err msg) (Result :err msg)
+                        (:ok p)
+                          Result :ok $ CredentialsPair :username u :password p
+          :examples $ []
+          :schema $ quote $ Fn cirru/EdnDoc Number
+            -> $ Result CredentialsPair String
+        'parse-db-snapshot $ %{} 'CodeEntry
+          :doc "|Parse doctalk.cirru Cirru EDN text into closed DoctalkDb"
+          :code $ quote $ defn parse-db-snapshot (raw)
+            if
+              &= (trim raw) |
+              Result :ok $ empty-db
+              match (cirru/parse-cirru-edn-doc raw)
+                (:err msg) (Result :err msg)
+                (:ok doc)
+                  let
+                      users? $ match
+                        cirru/map-get-tag doc (:root doc) |users
+                        (:none)
+                          Result :ok $ {}
+                        (:some users-idx)
+                          match (cirru/map-pairs doc users-idx)
+                            (:err msg) (Result :err msg)
+                            (:ok pairs)
+                              parse-users-loop doc pairs 0 (&list:count pairs) ({})
+                      pages? $ match
+                        cirru/map-get-tag doc (:root doc) |pages
+                        (:none)
+                          Result :ok $ {}
+                        (:some pages-idx)
+                          match (cirru/map-pairs doc pages-idx)
+                            (:err msg) (Result :err msg)
+                            (:ok pairs)
+                              parse-pages-loop doc pairs 0 (&list:count pairs) ({})
+                    match users?
+                      (:err msg) (Result :err msg)
+                      (:ok users)
+                        match pages?
+                          (:err msg) (Result :err msg)
+                          (:ok pages)
+                            Result :ok $ DoctalkDb :sessions ({}) :users users :pages pages
+          :examples $ []
+          :schema $ quote $ Fn String
+            -> $ Result DoctalkDb String
+          :tests $ [] $ %{} 'TestEntry (:name |roundtrips-users-and-pages)
+            :code $ quote $ let
+                user $ UserRecord :id |u1 :name |alice :nickname (Some |Alice) :avatar None :password $ std-pure/md5 |secret
+                empty-sess $ {}
+                users $ {} $ |u1 user
+                pages $ {} $ |doc-1 "|Hello Doctalk"
+                db $ DoctalkDb :sessions empty-sess :users users :pages pages
+                txt $ fmt-db-snapshot db
+                restored $ .unwrap $ parse-db-snapshot txt
+              assert=
+                &map:count $ :users restored
+                , 1
+              assert= (Some "|Hello Doctalk")
+                &map:get (:pages restored) |doc-1
+        'parse-pages-loop $ %{} 'CodeEntry
+          :doc "|Decode Map String String pages from doctalk.cirru"
+          :code $ quote $ defn parse-pages-loop (doc pairs idx len acc)
+            if (&>= idx len) (Result :ok acc)
+              let
+                  pair $ &list:nth pairs idx
+                match
+                  cirru/as-string doc $ :key pair
+                  (:err msg) (Result :err msg)
+                  (:ok k)
+                    match
+                      cirru/as-string doc $ :val pair
+                      (:err msg) (Result :err msg)
+                      (:ok v)
+                        recur doc pairs (&+ idx 1) len $ assoc acc k v
+          :examples $ []
+          :schema $ quote $ Fn cirru/EdnDoc (List cirru/EdnMapPair) Number Number (Map String String)
+            -> $ Result (Map String String) String
+        'parse-reel-op $ %{} 'CodeEntry
+          :doc "|Parse ws-edn Cirru EDN string into cumulo-reel.core/ReelOp WireOp"
+          :code $ quote $ defn parse-reel-op (wire-edn)
+            match (cirru/parse-cirru-edn-doc wire-edn)
+              (:err msg) (Result :err msg)
+              (:ok doc)
+                match
+                  cirru/as-tuple doc $ :root doc
+                  (:err msg) (Result :err msg)
+                  (:ok items)
+                    if
+                      &< (&list:count items) 1
+                      Result :err "|Wire operation tuple requires tag"
+                      match
+                        cirru/as-tag doc $ &list:nth items 0
+                        (:err msg) (Result :err msg)
+                        (:ok tag)
+                          cond
+                              &= tag |reel/reset
+                              Result :ok $ cumulo-reel.core/ReelOp :reset
+                            (&= tag |reel/merge)
+                              Result :ok $ cumulo-reel.core/ReelOp :merge
+                            true $ match (parse-wire-op-doc doc items tag)
+                              (:err msg) (Result :err msg)
+                              (:ok op)
+                                Result :ok $ cumulo-reel.core/ReelOp :domain op
+          :examples $ []
+          :schema $ quote $ Fn String
+            -> $ Result (cumulo-reel.core/ReelOp WireOp) String
+        'parse-router-state $ %{} 'CodeEntry (:doc "|Decode RouterState from ws-edn map payload")
+          :code $ quote $ defn parse-router-state (doc idx)
+            let
+                rname $ match (cirru/map-get-tag doc idx |name)
+                  (:none) :home
+                  (:some ni)
+                    match (cirru/node-at doc ni)
+                      (:tag t) (route-str->tag t)
+                      _ :home
+                rdata? $ match (cirru/map-get-tag doc idx |data)
+                  (:none) (Result :ok None)
+                  (:some di)
+                    match (cirru/node-at doc di)
+                      (:nil) (Result :ok None)
+                      (:string s)
+                        Result :ok $ Some s
+                      _ $ Result :ok None
+                rtitle? $ match (cirru/map-get-tag doc idx |title)
+                  (:none) (Result :ok None)
+                  (:some ti) (cirru/as-opt-string doc ti)
+              match rdata?
+                (:err msg) (Result :err msg)
+                (:ok rd)
+                  match rtitle?
+                    (:err msg) (Result :err msg)
+                    (:ok rt)
+                      Result :ok $ RouterState :name rname :data rd :title rt
+          :examples $ []
+          :schema $ quote $ Fn cirru/EdnDoc Number
+            -> $ Result RouterState String
+        'parse-user-record $ %{} 'CodeEntry (:doc "|Decode persisted UserRecord from doctalk.cirru")
+          :code $ quote $ defn parse-user-record (doc fallback-id idx)
+            let
+                uid $ match (cirru/map-get-tag doc idx |id)
+                  (:some i)
+                    match (cirru/as-opt-string doc i)
+                      (:ok opt) opt
+                      (:err _) None
+                  (:none) None
+                name? $ match (cirru/map-get-tag doc idx |name)
+                  (:some i) (cirru/as-string doc i)
+                  (:none) (Result :err "|User missing :name")
+                nick $ match (cirru/map-get-tag doc idx |nickname)
+                  (:some i)
+                    .unwrap-or (cirru/as-opt-string doc i) None
+                  (:none) None
+                avatar? $ match (cirru/map-get-tag doc idx |avatar)
+                  (:some i) (cirru/as-opt-string doc i)
+                  (:none) (Result :ok None)
+                pwd? $ match (cirru/map-get-tag doc idx |password)
+                  (:some i) (cirru/as-string doc i)
+                  (:none) (Result :err "|User missing :password")
+              match name?
+                (:err msg) (Result :err msg)
+                (:ok uname)
+                  match pwd?
+                    (:err msg) (Result :err msg)
+                    (:ok pwd)
+                      match avatar?
+                        (:err msg) (Result :err msg)
+                        (:ok av)
+                          Result :ok $ UserRecord :id (.unwrap-or uid fallback-id) :name uname :nickname nick :avatar av :password pwd
+          :examples $ []
+          :schema $ quote $ Fn cirru/EdnDoc String Number
+            -> $ Result UserRecord String
+        'parse-users-loop $ %{} 'CodeEntry
+          :doc "|Decode Map String UserRecord entries from doctalk.cirru"
+          :code $ quote $ defn parse-users-loop (doc pairs idx len acc)
+            if (&>= idx len) (Result :ok acc)
+              let
+                  pair $ &list:nth pairs idx
+                match
+                  cirru/as-string doc $ :key pair
+                  (:err msg) (Result :err msg)
+                  (:ok k)
+                    match
+                      parse-user-record doc k $ :val pair
+                      (:err msg) (Result :err msg)
+                      (:ok u)
+                        recur doc pairs (&+ idx 1) len $ assoc acc k u
+          :examples $ []
+          :schema $ quote $ Fn cirru/EdnDoc (List cirru/EdnMapPair) Number Number (Map String UserRecord)
+            -> $ Result (Map String UserRecord) String
+        'parse-wire-op-doc $ %{} 'CodeEntry (:doc "|Decode parsed wire tuple into closed WireOp")
+          :code $ quote $ defn parse-wire-op-doc (doc items tag)
+            if
+              &< (&list:count items) 2
+              cond
+                  &= tag |user/log-out
+                  Result :ok $ WireOp :user/log-out
+                true $ Result :err "|Wire operation tuple requires tag and payload"
+              let
+                  payload-idx $ &list:nth items 1
+                cond
+                    &= tag |user/log-in
+                    match (parse-credentials-pair doc payload-idx)
+                      (:err msg) (Result :err msg)
+                      (:ok creds)
+                        Result :ok $ WireOp :user/log-in (:username creds) (:password creds)
+                  (&= tag |user/sign-up)
+                    match (parse-credentials-pair doc payload-idx)
+                      (:err msg) (Result :err msg)
+                      (:ok creds)
+                        Result :ok $ WireOp :user/sign-up (:username creds) (:password creds)
+                  (&= tag |user/log-out)
+                    Result :ok $ WireOp :user/log-out
+                  (&= tag |router/change)
+                    match (parse-router-state doc payload-idx)
+                      (:err msg) (Result :err msg)
+                      (:ok r)
+                        Result :ok $ WireOp :router/change r
+                  (&= tag |session/remove-message)
+                    match (cirru/node-at doc payload-idx)
+                      (:string s)
+                        Result :ok $ WireOp :session/remove-message s
+                      (:map _)
+                        match (cirru/map-get-tag doc payload-idx |id)
+                          (:none) (Result :err "|session/remove-message missing :id")
+                          (:some i)
+                            match (cirru/as-string doc i)
+                              (:err msg) (Result :err msg)
+                              (:ok mid)
+                                Result :ok $ WireOp :session/remove-message mid
+                      _ $ Result :err "|Expected string or map with :id for :session/remove-message"
+                  true $ Result :err $ &str:concat "|Unknown Doctalk wire operation: " tag
+          :examples $ []
+          :schema $ quote $ Fn cirru/EdnDoc (List Number) String
+            -> $ Result WireOp String
+        'project-client-twig $ %{} 'CodeEntry
+          :doc "|Project closed TwigVal view for a session matching app.twig.container/twig-container"
+          :code $ quote $ defn project-client-twig (db sess reel-length now-ms)
+            let
+                user? $ match (:user-id sess)
+                  (:none) None
+                  (:some uid)
+                    &map:get (:users db) uid
+                logged-in? $ .some? user?
+                color $ std-pure/hex-color-from-seed $ &+ now-ms (&* reel-length 65793)
+                sess-count $ &map:count $ :sessions db
+                user-val $ match user?
+                  (:none) (edn-diff/TwigVal :nil)
+                  (:some user) (twig-user-view user)
+                router-val $ match user?
+                  (:none) (edn-diff/TwigVal :nil)
+                  (:some _user)
+                    let
+                        route $ :router sess
+                        rname $ :name route
+                        route-data $ cond
+                            &= rname :home
+                            twig-pages-map $ :pages db
+                          (&= rname :profile)
+                            twig-profile-map $ project-members (:sessions db) (:users db)
+                          true $ edn-diff/TwigVal :map $ []
+                      edn-diff/TwigVal :map $ []
+                        edn-diff/twig-entry-tag |name $ edn-diff/TwigVal :tag $ route-tag->str rname
+                        edn-diff/twig-entry-tag |title $ twig-opt-str $ :title route
+                        edn-diff/twig-entry-tag |data route-data
+                        edn-diff/twig-entry-tag |router $ edn-diff/TwigVal :nil
+              edn-diff/TwigVal :map $ []
+                edn-diff/twig-entry-tag |logged-in? $ edn-diff/TwigVal :bool logged-in?
+                edn-diff/twig-entry-tag |session $ twig-session sess
+                edn-diff/twig-entry-tag |reel-length $ edn-diff/TwigVal :number reel-length
+                edn-diff/twig-entry-tag |user user-val
+                edn-diff/twig-entry-tag |router router-val
+                edn-diff/twig-entry-tag |count $ edn-diff/TwigVal :number sess-count
+                edn-diff/twig-entry-tag |color $ edn-diff/TwigVal :string color
+          :examples $ []
+          :schema $ quote $ Fn DoctalkDb SessionRecord Number Number (-> edn-diff/TwigVal)
+        'project-members $ %{} 'CodeEntry
+          :doc "|Project connected sessions map sid -> Option username"
+          :code $ quote $ defn project-members (sessions users)
+            &map:fold-kv sessions ({})
+              fn (acc sid sess)
+                let
+                    uname $ match (:user-id sess)
+                      (:none) None
+                      (:some uid)
+                        match (&map:get users uid)
+                          (:none) None
+                          (:some u)
+                            Some $ :name u
+                  assoc acc sid uname
+          :examples $ []
+          :schema $ quote $ Fn (Map Number SessionRecord) (Map String UserRecord)
+            -> $ Map Number $ Option String
+        'reel-op-mutates-storage? $ %{} 'CodeEntry
+          :doc "|Check whether applying ReelOp updates persisted storage fields"
+          :code $ quote $ defn reel-op-mutates-storage? (db op sid)
+            match op
+              (:reset) false
+              (:merge) false
+              (:domain domain-op)
+                match domain-op
+                  (:user/sign-up username _)
+                    .none? $ find-user-by-name (:users db) username
+                  _ false
+          :examples $ []
+          :schema $ quote $ Fn DoctalkDb (cumulo-reel.core/ReelOp WireOp) Number (-> Bool)
+        'route-str->tag $ %{} 'CodeEntry
+          :doc "|Map known route tag names without runtime tag interning"
+          :code $ quote $ defn route-str->tag (name)
+            cond
+                &= name |home
+                , :home
+              (&= name |profile) :profile
+              true :home
+          :examples $ []
+          :schema $ quote $ Fn String (-> Tag)
+        'route-tag->str $ %{} 'CodeEntry (:doc "|Format known route Tag without reflection")
+          :code $ quote $ defn route-tag->str (t)
+            cond
+                &= t :home
+                , |home
+              (&= t :profile) |profile
+              true |home
+          :examples $ []
+          :schema $ quote $ Fn Tag (-> String)
+        'twig-message $ %{} 'CodeEntry (:doc "|Encode MessageRecord into TwigVal")
+          :code $ quote $ defn twig-message (m)
+            edn-diff/TwigVal :map $ []
+              edn-diff/twig-entry-tag |id $ edn-diff/TwigVal :string $ :id m
+              edn-diff/twig-entry-tag |text $ edn-diff/TwigVal :string $ :text m
+          :examples $ []
+          :schema $ quote $ Fn MessageRecord (-> edn-diff/TwigVal)
+        'twig-messages-map $ %{} 'CodeEntry (:doc "|Encode Map String MessageRecord into TwigVal")
+          :code $ quote $ defn twig-messages-map (m)
+            edn-diff/TwigVal :map $ &map:fold-kv m ([])
+              fn (acc k msg)
+                append acc $ edn-diff/twig-entry-str k $ twig-message msg
+          :examples $ []
+          :schema $ quote $ Fn (Map String MessageRecord) (-> edn-diff/TwigVal)
+        'twig-opt-str $ %{} 'CodeEntry (:doc "|Encode Option String into TwigVal")
+          :code $ quote $ defn twig-opt-str (o)
+            match o
+              (:none) (edn-diff/TwigVal :nil)
+              (:some s) (edn-diff/TwigVal :string s)
+          :examples $ []
+          :schema $ quote $ Fn (Option String) (-> edn-diff/TwigVal)
+        'twig-pages-map $ %{} 'CodeEntry (:doc "|Encode Map String String pages into TwigVal")
+          :code $ quote $ defn twig-pages-map (m)
+            edn-diff/TwigVal :map $ &map:fold-kv m ([])
+              fn (acc k v)
+                append acc $ edn-diff/twig-entry-str k $ edn-diff/TwigVal :string v
+          :examples $ []
+          :schema $ quote $ Fn (Map String String) (-> edn-diff/TwigVal)
+        'twig-profile-map $ %{} 'CodeEntry
+          :doc "|Encode Map Number Option String profile map into TwigVal"
+          :code $ quote $ defn twig-profile-map (m)
+            edn-diff/TwigVal :map $ &map:fold-kv m ([])
+              fn (acc sid uname?)
+                append acc $ edn-diff/twig-entry-num sid $ twig-opt-str uname?
+          :examples $ []
+          :schema $ quote $ Fn
+            Map Number $ Option String
+            -> edn-diff/TwigVal
+        'twig-router-state $ %{} 'CodeEntry (:doc "|Encode RouterState into TwigVal")
+          :code $ quote $ defn twig-router-state (r)
+            edn-diff/TwigVal :map $ []
+              edn-diff/twig-entry-tag |name $ edn-diff/TwigVal :tag $ route-tag->str (:name r)
+              edn-diff/twig-entry-tag |title $ twig-opt-str $ :title r
+              edn-diff/twig-entry-tag |data $ twig-opt-str $ :data r
+              edn-diff/twig-entry-tag |router $ edn-diff/TwigVal :nil
+          :examples $ []
+          :schema $ quote $ Fn RouterState (-> edn-diff/TwigVal)
+        'twig-session $ %{} 'CodeEntry (:doc "|Encode SessionRecord into TwigVal")
+          :code $ quote $ defn twig-session (s)
+            edn-diff/TwigVal :map $ []
+              edn-diff/twig-entry-tag |id $ edn-diff/TwigVal :number $ :id s
+              edn-diff/twig-entry-tag |user-id $ twig-opt-str $ :user-id s
+              edn-diff/twig-entry-tag |nickname $ twig-opt-str $ :nickname s
+              edn-diff/twig-entry-tag |router $ twig-router-state $ :router s
+              edn-diff/twig-entry-tag |messages $ twig-messages-map $ :messages s
+          :examples $ []
+          :schema $ quote $ Fn SessionRecord (-> edn-diff/TwigVal)
+        'twig-user-view $ %{} 'CodeEntry
+          :doc "|Encode UserRecord public projection (excluding password)"
+          :code $ quote $ defn twig-user-view (u)
+            edn-diff/TwigVal :map $ []
+              edn-diff/twig-entry-tag |id $ edn-diff/TwigVal :string $ :id u
+              edn-diff/twig-entry-tag |name $ edn-diff/TwigVal :string $ :name u
+              edn-diff/twig-entry-tag |nickname $ twig-opt-str $ :nickname u
+              edn-diff/twig-entry-tag |avatar $ twig-opt-str $ :avatar u
+          :examples $ []
+          :schema $ quote $ Fn UserRecord (-> edn-diff/TwigVal)
+      :ns $ %{} 'NsEntry
+        :doc "|Closed-type WASI domain model and TwigVal projection for Doctalk"
+        :code $ quote $ ns app.wasi-model
+          :require (calcit.std.cirru-edn :as cirru) (calcit.std.pure :as std-pure) (recollect.edn-diff :as edn-diff)
+    'app.wasi-server $ %{} 'FileEntry
+      :defs $ {}
+        '*client-caches $ %{} 'CodeEntry
+          :doc "|Per-session cached TwigVal projections for incremental diffing"
+          :code $ quote $ defref *client-caches ({})
+          :examples $ []
+          :schema $ quote $ Ref (Map Number edn-diff/TwigVal)
+        '*reel $ %{} 'CodeEntry
+          :doc "|Closed typed Cumulo reel state driven by cumulo-reel.core/reel-reducer-pure"
+          :code $ quote $ defref *reel
+            assert-type
+              reel/init-typed-reel $ model/empty-db
+              reel/TypedReelState model/DoctalkDb model/WireOp Number String
+          :examples $ []
+          :schema $ quote $ Ref (reel/TypedReelState model/DoctalkDb model/WireOp Number String)
+        'EngineError $ %{} 'CodeEntry
+          :doc "|Closed Component boundary error enum in intentional non-alphabetical order"
+          :code $ quote $ defenum EngineError (:invalid-wire String) (:invalid-snapshot String) (:unknown-op String)
+          :examples $ []
+          :schema $ quote EnumDef
+        'OutboundFrame $ %{} 'CodeEntry
+          :doc "|Outbound ws-edn patch frame addressed to a client session"
+          :code $ quote $ defstruct OutboundFrame (:sid UInt32) (:payload String)
+          :examples $ []
+          :schema $ quote StructDef
+        'StepResult $ %{} 'CodeEntry
+          :doc "|Batch step outcome in intentional non-alphabetical field order"
+          :code $ quote $ defstruct StepResult
+            :frames $ List app.wasi-server/OutboundFrame
+            :dirty Bool
+            :reel-length UInt32
+          :examples $ []
+          :schema $ quote StructDef
+        'SyncAcc $ %{} 'CodeEntry
+          :doc "|Pure accumulator holding updated session TwigVal caches and outbound patch frames"
+          :code $ quote $ defstruct SyncAcc
+            :caches $ Map Number edn-diff/TwigVal
+            :frames $ List app.wasi-server/OutboundFrame
+          :examples $ []
+          :schema $ quote StructDef
+        'export-snapshot $ %{} 'CodeEntry
+          :doc "|Serialize persisted database to doctalk.cirru format"
+          :code $ quote $ defwasm-export export-snapshot ()
+            model/fmt-db-snapshot $ :db @*reel
+          :examples $ []
+          :schema $ quote $ Fn (-> String) (:features :state)
+        'init-state $ %{} 'CodeEntry
+          :doc "|Initialize or restore server state from doctalk.cirru Cirru EDN"
+          :code $ quote $ defwasm-export init-state (snapshot-edn)
+            match (model/parse-db-snapshot snapshot-edn)
+              (:err msg)
+                Result :err $ EngineError :invalid-snapshot msg
+              (:ok db)
+                do
+                  reset! *reel $ assert-type (reel/init-typed-reel db) (reel/TypedReelState model/DoctalkDb model/WireOp Number String)
+                  reset! *client-caches $ {}
+                  Result :ok &unit
+          :examples $ []
+          :schema $ quote $ Fn String
+            -> $ Result Unit EngineError
+            :features :state
+        'main! $ %{} 'CodeEntry
+          :doc "|Entry stub for native calcit check/test compatibility"
+          :code $ quote $ defn main! () &unit
+          :examples $ []
+          :schema $ quote $ Fn (-> Unit)
+        'on-connect $ %{} 'CodeEntry (:doc "|Handle a newly connected WebSocket session sid")
+          :code $ quote $ defwasm-export on-connect (sid now-ms)
+            let
+                sid-num $ &+ sid 0
+                now-num $ &+ now-ms 0
+                r @*reel
+                outcome $ model/apply-connect (:db r) sid-num
+                next-reel $ reel/TypedReelState :base (:base r) :db (:db outcome) :records (:records r) :merged? $ :merged? r
+              reset! *reel next-reel
+              let
+                  frames $ sync-all-sessions! now-num
+                Result :ok $ StepResult :frames frames :dirty false :reel-length $ to-u32
+                  &list:count $ :records next-reel
+          :examples $ []
+          :schema $ quote $ Fn UInt32 UInt64
+            -> $ Result StepResult EngineError
+            :features :state
+        'on-disconnect $ %{} 'CodeEntry
+          :doc "|Handle WebSocket disconnect and notify interested sessions"
+          :code $ quote $ defwasm-export on-disconnect (sid now-ms)
+            let
+                sid-num $ &+ sid 0
+                now-num $ &+ now-ms 0
+                r @*reel
+                outcome $ model/apply-disconnect (:db r) sid-num
+                next-reel $ reel/TypedReelState :base (:base r) :db (:db outcome) :records (:records r) :merged? $ :merged? r
+              reset! *reel next-reel
+              swap! *client-caches dissoc sid-num
+              let
+                  frames $ sync-all-sessions! now-num
+                Result :ok $ StepResult :frames frames :dirty false :reel-length $ to-u32
+                  &list:count $ :records next-reel
+          :examples $ []
+          :schema $ quote $ Fn UInt32 UInt64
+            -> $ Result StepResult EngineError
+            :features :state
+        'on-message $ %{} 'CodeEntry
+          :doc "|Decode and apply one ws-edn client message via cumulo-reel.core/reel-reducer-pure"
+          :code $ quote $ defwasm-export on-message (sid payload op-id now-ms)
+            let
+                sid-num $ &+ sid 0
+                now-num $ &+ now-ms 0
+              match (model/parse-reel-op payload)
+                (:err msg)
+                  if
+                    and
+                      &>= (&str:count msg) 8
+                      &= (&str:slice msg 0 8) "|Unknown "
+                    Result :err $ EngineError :unknown-op msg
+                    Result :err $ EngineError :invalid-wire msg
+                (:ok action)
+                  let
+                      prev-reel @*reel
+                      dirty $ model/reel-op-mutates-storage? (:db prev-reel) action sid-num
+                      next-reel $ reel/reel-reducer-pure prev-reel model/apply-wire-op-db action sid-num op-id now-num true
+                    reset! *reel next-reel
+                    let
+                        frames $ sync-all-sessions! now-num
+                      Result :ok $ StepResult :frames frames :dirty dirty :reel-length $ to-u32
+                        &list:count $ :records next-reel
+          :examples $ []
+          :schema $ quote $ Fn UInt32 String String UInt64
+            -> $ Result StepResult EngineError
+            :features :state
+          :tests $ [] $ %{} 'TestEntry (:name |multi-session-profile-and-snapshot-restore)
+            :code $ quote $ let
+                _0 $ .unwrap $ init-state |
+                r0 $ .unwrap $ on-connect (to-u32 1) (to-u64 100)
+                _1 $ assert= 1 $ &list:count (:frames r0)
+                p0 $ :payload $ &list:nth (:frames r0) 0
+                c0 $ recollect.schema/decode-changes $ .unwrap
+                  nth (parse-cirru-edn p0) 1
+                s0 $ match (recollect.patch/try-patch-twig nil c0)
+                  (:ok v) v
+                  (:err e)
+                    raise $ str e
+                r1 $ .unwrap $ on-message (to-u32 1)
+                  format-cirru-edn $ :: :user/sign-up $ [] |alice |123456
+                  , |u1 (to-u64 101)
+                _2 $ assert= true $ :dirty r1
+                _3 $ assert= 1 $ &+ (:reel-length r1) 0
+                p1 $ :payload $ &list:nth (:frames r1) 0
+                c1 $ recollect.schema/decode-changes $ .unwrap
+                  nth (parse-cirru-edn p1) 1
+                s1 $ decode-map-as
+                  match (recollect.patch/try-patch-twig s0 c1)
+                    (:ok v) v
+                    (:err e)
+                      raise $ str e
+                  Map Tag Dynamic
+                _4 $ assert= (Some true) (&map:get s1 :logged-in?)
+                r2 $ .unwrap $ on-connect (to-u32 2) (to-u64 102)
+                r3 $ .unwrap $ on-message (to-u32 2)
+                  format-cirru-edn $ :: :user/log-in $ [] |alice |123456
+                  , |op2 (to-u64 103)
+                r4 $ .unwrap $ on-message (to-u32 1)
+                  format-cirru-edn $ :: :router/change $ {} (:name :profile)
+                  , |rt1 (to-u64 104)
+                _5 $ assert= false $ :dirty r4
+                p4 $ :payload $ .unwrap
+                  find (:frames r4)
+                    fn (f)
+                      &= 1 $ &+ (:sid f) 0
+                c4 $ recollect.schema/decode-changes $ .unwrap
+                  nth (parse-cirru-edn p4) 1
+                s4 $ decode-map-as
+                  match (recollect.patch/try-patch-twig s1 c4)
+                    (:ok v) v
+                    (:err e)
+                      raise $ str e
+                  Map Tag Dynamic
+                r4-map $ decode-map-as
+                  .unwrap $ &map:get s4 :router
+                  Map Tag Dynamic
+                _6 $ assert= (Some :profile) (&map:get r4-map :name)
+                snap $ export-snapshot
+                _7 $ assert= true $ .err? (init-state "|:: :bad (")
+                _8 $ assert= true $ .err?
+                  on-message (to-u32 1) "|:: :bogus/op nil" |bad $ to-u64 106
+                _9 $ .unwrap $ init-state snap
+                r5 $ .unwrap $ on-connect (to-u32 3) (to-u64 200)
+                r6 $ .unwrap $ on-message (to-u32 3)
+                  format-cirru-edn $ :: :user/log-in $ [] |alice |123456
+                  , |op3 (to-u64 201)
+                p6 $ :payload $ &list:nth (:frames r6) 0
+                changes6 $ recollect.schema/decode-changes $ .unwrap
+                  nth (parse-cirru-edn p6) 1
+                _10 $ assert= true $ &>= (&list:count changes6) 1
+              , true
+        'reload! $ %{} 'CodeEntry (:doc "|Reload hook stub")
+          :code $ quote $ defn reload! () &unit
+          :examples $ []
+          :schema $ quote $ Fn (-> Unit)
+        'sync-all-sessions! $ %{} 'CodeEntry
+          :doc "|Compute incremental TwigVal patches for all active sessions"
+          :code $ quote $ defn sync-all-sessions! (now-ms)
+            let
+                r @*reel
+                db $ :db r
+                rlen $ &list:count $ :records r
+                caches @*client-caches
+                init-acc $ SyncAcc :caches caches :frames $ []
+                next-state $ &map:fold-kv (:sessions db) init-acc $ fn (acc sid sess)
+                  let
+                      next-view $ model/project-client-twig db sess rlen now-ms
+                      prev? $ &map:get caches sid
+                      patch? $ model/diff-client-twig prev? next-view
+                    match patch?
+                      (:none) acc
+                      (:some payload)
+                        let
+                            next-caches $ assoc (:caches acc) sid next-view
+                            next-frames $ append (:frames acc)
+                              OutboundFrame :sid (to-u32 sid) :payload payload
+                          SyncAcc :caches next-caches :frames next-frames
+              reset! *client-caches $ :caches next-state
+              :frames next-state
+          :examples $ []
+          :schema $ quote $ Fn Number
+            -> $ List OutboundFrame
+            :features :state
+        'to-u32 $ %{} 'CodeEntry
+          :doc "|Clamp runtime Number to UInt32 refinement for WIT boundary"
+          :code $ quote $ defn to-u32 (n)
+            match (number->uint32 n)
+              (:ok v) v
+              (:err _)
+                .unwrap $ number->uint32 0
+          :examples $ []
+          :schema $ quote $ Fn Number (-> UInt32)
+        'to-u64 $ %{} 'CodeEntry
+          :doc "|Clamp runtime Number to UInt64 refinement for WIT boundary"
+          :code $ quote $ defn to-u64 (n)
+            match (number->uint64 n)
+              (:ok v) v
+              (:err _)
+                .unwrap $ number->uint64 0
+          :examples $ []
+          :schema $ quote $ Fn Number (-> UInt64)
+      :ns $ %{} 'NsEntry
+        :doc "|WASI Component boundary server adapter for Doctalk backed by cumulo-reel.core and recollect.edn-diff"
+        :code $ quote $ ns app.wasi-server
+          :require (app.wasi-model :as model) (cumulo-reel.core :as reel) (recollect.edn-diff :as edn-diff)

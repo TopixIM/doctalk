@@ -1,0 +1,15 @@
+[package]
+name = "doctalk-wasi-host"
+version = "0.1.0"
+edition = "2024"
+description = "Thin Wasmtime WebSocket, HTTP health, and doctalk.cirru persistence host for Doctalk"
+
+[dependencies]
+futures-util = "=0.3.34"
+tokio = { version = "=1.53.1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-tungstenite = "=0.19.0"
+tungstenite = "=0.19.0"
+wasmtime = { version = "=48.0.7", default-features = false, features = ["component-model", "cranelift", "runtime", "std"] }
+
+[dev-dependencies]
+tempfile = "=3.20.0"
