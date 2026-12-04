@@ -2,11 +2,11 @@
 DOC TALK
 ----
 
-### Calcit 0.53.0
+### Calcit 0.58.2
 
-从源码构建时，前后端配套使用正式 Calcit 0.53.0，浏览器运行时使用
-`@calcit/procs` 0.53.0；服务端安装 `deps.cirru` 指定的 native 模块后再启动。
-标准库 0.2.65 和 WSS 0.2.51 与 Calcit 0.53.0 配对，需要为服务端目标架构重新构建。
+从源码构建时，前后端配套使用正式 Calcit 0.58.2，浏览器运行时使用
+`@calcit/procs` 0.58.2；服务端安装 `deps.cirru` 指定的 native 模块后再启动。
+标准库 0.2.65 和 WSS 0.2.51 与 Calcit 0.58.2 配对，需要为服务端目标架构重新构建。
 依赖图对齐 Cumulo Reel 0.3.17、WS-EDN 0.3.10 与 Recollect 0.3.18。前后端需配套更新。
 
 客户端使用按事件区分的类型化 WebSocket 回调。WebSocket 报文、已有存档格式及 `/servers/paste-sharing/` 部署路径沿用原合同。
