@@ -11,9 +11,13 @@
       :feature-policy $ {}
       :modules $ [] |recollect/ |cumulo-util.calcit/ |cumulo-reel.calcit/ |calcit.std/ |calcit-wss/
       :type-slots $ {}
+    :wasi-host $ {} (:description |) (:init-fn 'app.wasi-host/main!) (:mode :native) (:reload-fn 'app.wasi-host/reload!) (:target :native)
+      :feature-policy $ {}
+      :modules $ [] |calcit-wss/ |calcit.std/
+      :type-slots $ {}
     :wasi-server $ {} (:description |) (:init-fn 'app.wasi-server/main!) (:mode :native) (:reload-fn 'app.wasi-server/reload!) (:target :wasm)
       :feature-policy $ {}
-      :modules $ [] |recollect/ |calcit.std/ |cumulo-reel.calcit/
+      :modules $ [] |recollect/ |calcit.std/ |cumulo-reel.calcit/ |calcit-wss/
       :type-slots $ {}
   :files $ {}
     'app.client $ %{} 'FileEntry
@@ -1292,6 +1296,82 @@
           :require
             cumulo-util.core :refer $ find-first
             calcit.std.hash :refer $ md5
+    'app.wasi-host $ %{} 'FileEntry
+      :defs $ {}
+        '*ctrl-c-task $ %{} 'CodeEntry (:doc "|Signal listener task handle")
+          :code $ quote $ defref *ctrl-c-task
+            assert-type None $ Option FfiTask
+          :examples $ []
+          :schema $ quote $ Ref (Option FfiTask)
+        '*host-task $ %{} 'CodeEntry (:doc "|Running WASI realtime host task handle")
+          :code $ quote $ defref *host-task
+            assert-type None $ Option FfiTask
+          :examples $ []
+          :schema $ quote $ Ref (Option FfiTask)
+        'env-port $ %{} 'CodeEntry
+          :doc "|Read TCP listen port from PORT or port environment variable"
+          :code $ quote $ defn env-port (default-port)
+            match (get-env |PORT)
+              (:some raw)
+                .unwrap-or (parse-float raw) default-port
+              (:none)
+                match (get-env |port)
+                  (:some raw)
+                    .unwrap-or (parse-float raw) default-port
+                  (:none) default-port
+          :examples $ []
+          :schema $ quote $ Fn Number (-> Number) (:features :io)
+        'env-str $ %{} 'CodeEntry (:doc "|Read environment variable string with fallback")
+          :code $ quote $ defn env-str (name default-val)
+            .unwrap-or (get-env name) default-val
+          :examples $ []
+          :schema $ quote $ Fn String String (-> String) (:features :io)
+        'main! $ %{} 'CodeEntry
+          :doc "|Start Doctalk WASI realtime component server via calcit-wss"
+          :code $ quote $ defn main! ()
+            let
+                component-path $ env-str |DOCTALK_COMPONENT |.calcit/wasi-out/program.wasm
+                storage-path $ env-str |DOCTALK_STORAGE |doctalk.cirru
+                host $ env-str |HOST |127.0.0.1
+                port $ env-port 15021
+                cfg $ RealtimeHostConfig :component-path component-path :storage-path (Some storage-path) :host host :port port :max-memory-bytes 16777216
+                task $ wss-serve-realtime-component! cfg $ fn (event)
+                  match event
+                    (:listening ws-url health-url) (println "|Doctalk WASI host listening on" ws-url health-url |storage: storage-path)
+                    (:snapshot-saved count) (println "|Doctalk snapshot saved:" count)
+                    (:error msg)
+                      do
+                        match (deref *ctrl-c-task)
+                          (:some ct) (.cancel-with! ct :host-error)
+                          (:none) &unit
+                        raise msg
+                ctrl-task $ on-ctrl-c! on-exit!
+              reset! *host-task $ Some task
+              reset! *ctrl-c-task $ Some ctrl-task
+              , &unit
+          :examples $ []
+          :schema $ quote $ Fn (-> Unit) (:features :io :js-ffi :state)
+        'on-exit! $ %{} 'CodeEntry (:doc "|Gracefully cancel WASI host on Ctrl-C")
+          :code $ quote $ defn on-exit! ()
+            match (deref *host-task)
+              (:some t) (.cancel-with! t :ctrl-c)
+              (:none) &unit
+            match (deref *ctrl-c-task)
+              (:some ct) (.cancel-with! ct :ctrl-c)
+              (:none) &unit
+            , &unit
+          :examples $ []
+          :schema $ quote $ Fn (-> Unit) (:features :io :js-ffi :state)
+        'reload! $ %{} 'CodeEntry (:doc "|Reload hook stub")
+          :code $ quote $ defn reload! () &unit
+          :examples $ []
+          :schema $ quote $ Fn (-> Unit)
+      :ns $ %{} 'NsEntry
+        :doc "|Pure Calcit host launcher for Doctalk calcit:realtime@0.1.0 WASI component via wss.wasi"
+        :code $ quote $ ns app.wasi-host
+          :require (app.config :as config)
+            calcit.std.process :refer $ on-ctrl-c!
+            wss.wasi :refer $ wss-serve-realtime-component! RealtimeHostConfig
     'app.wasi-model $ %{} 'FileEntry
       :defs $ {}
         'ApplyOutcome $ %{} 'CodeEntry
@@ -1299,52 +1379,23 @@
           :code $ quote $ defstruct ApplyOutcome (:db app.wasi-model/DoctalkDb) (:dirty Bool)
           :examples $ []
           :schema $ quote StructDef
-        'CredentialsPair $ %{} 'CodeEntry (:doc "|Decoded username and password pair")
-          :code $ quote $ defstruct CredentialsPair (:username String) (:password String)
-          :examples $ []
-          :schema $ quote StructDef
         'DoctalkDb $ %{} 'CodeEntry
           :doc "|Closed root application database state for Doctalk"
           :code $ quote $ defstruct DoctalkDb
-            :sessions $ Map Number app.wasi-model/SessionRecord
-            :users $ Map String app.wasi-model/UserRecord
+            :sessions $ Map Number cumulo-reel.realtime/SessionRecord
+            :users $ Map String cumulo-reel.realtime/UserRecord
             :pages $ Map String String
-          :examples $ []
-          :schema $ quote StructDef
-        'MessageRecord $ %{} 'CodeEntry (:doc "|Transient session feedback notification record")
-          :code $ quote $ defstruct MessageRecord (:id String) (:text String)
-          :examples $ []
-          :schema $ quote StructDef
-        'RouterState $ %{} 'CodeEntry (:doc "|Session client route state")
-          :code $ quote $ defstruct RouterState (:name Tag)
-            :title $ Option String
-            :data $ Option String
-          :examples $ []
-          :schema $ quote StructDef
-        'SessionRecord $ %{} 'CodeEntry (:doc "|Connected client session record")
-          :code $ quote $ defstruct SessionRecord (:id Number)
-            :user-id $ Option String
-            :nickname $ Option String
-            :router app.wasi-model/RouterState
-            :messages $ Map String app.wasi-model/MessageRecord
-          :examples $ []
-          :schema $ quote StructDef
-        'UserRecord $ %{} 'CodeEntry (:doc "|Persisted user account record")
-          :code $ quote $ defstruct UserRecord (:id String) (:name String)
-            :nickname $ Option String
-            :avatar $ Option String
-            :password String
           :examples $ []
           :schema $ quote StructDef
         'WireOp $ %{} 'CodeEntry
           :doc "|Closed client wire operation matching Doctalk ws-edn protocol"
-          :code $ quote $ defenum WireOp (:session/remove-message String) (:user/log-in String String) (:user/sign-up String String) (:user/log-out) (:router/change app.wasi-model/RouterState)
+          :code $ quote $ defenum WireOp (:session/remove-message String) (:user/log-in String String) (:user/sign-up String String) (:user/log-out) (:router/change cumulo-reel.realtime/RouterState)
           :examples $ []
           :schema $ quote EnumDef
         'apply-connect $ %{} 'CodeEntry (:doc "|Register a new session in DoctalkDb")
           :code $ quote $ defn apply-connect (db sid)
             ApplyOutcome :db
-              assoc db :sessions $ assoc (:sessions db) sid $ empty-session sid
+              assoc db :sessions $ assoc (:sessions db) sid $ cr/empty-session sid
               , :dirty false
           :examples $ []
           :schema $ quote $ Fn DoctalkDb Number (-> ApplyOutcome)
@@ -1360,7 +1411,7 @@
             let
                 sess $ .unwrap-or
                   &map:get (:sessions db) sid
-                  empty-session sid
+                  cr/empty-session sid
                 next-sess $ assoc sess :messages $ dissoc (:messages sess) mid
               ApplyOutcome :db
                 assoc db :sessions $ assoc (:sessions db) sid next-sess
@@ -1373,16 +1424,16 @@
             let
                 sess $ .unwrap-or
                   &map:get (:sessions db) sid
-                  empty-session sid
+                  cr/empty-session sid
                 next-sess $ match
-                  find-user-by-name (:users db) username
+                  cr/find-user-by-name (:users db) username
                   (:none)
-                    assoc sess :messages $ assoc (:messages sess) op-id $ MessageRecord :id op-id :text (&str:concat "|No user named: " username)
+                    assoc sess :messages $ assoc (:messages sess) op-id $ cr/MessageRecord :id op-id :text (&str:concat "|No user named: " username)
                   (:some user)
                     if
                       &= (std-pure/md5 password) (:password user)
                       assoc sess :user-id $ Some $ :id user
-                      assoc sess :messages $ assoc (:messages sess) op-id $ MessageRecord :id op-id :text (&str:concat "|Wrong password for " username)
+                      assoc sess :messages $ assoc (:messages sess) op-id $ cr/MessageRecord :id op-id :text (&str:concat "|Wrong password for " username)
               ApplyOutcome :db
                 assoc db :sessions $ assoc (:sessions db) sid next-sess
                 , :dirty false
@@ -1393,7 +1444,7 @@
             let
                 sess $ .unwrap-or
                   &map:get (:sessions db) sid
-                  empty-session sid
+                  cr/empty-session sid
                 next-sess $ assoc sess :user-id None
               ApplyOutcome :db
                 assoc db :sessions $ assoc (:sessions db) sid next-sess
@@ -1406,19 +1457,19 @@
             let
                 sess $ .unwrap-or
                   &map:get (:sessions db) sid
-                  empty-session sid
+                  cr/empty-session sid
               match
-                find-user-by-name (:users db) username
+                cr/find-user-by-name (:users db) username
                 (:some _)
                   let
                       next-sess $ assoc sess :messages $ assoc (:messages sess) op-id
-                        MessageRecord :id op-id :text $ &str:concat "|Name is taken: " username
+                        cr/MessageRecord :id op-id :text $ &str:concat "|Name is taken: " username
                     ApplyOutcome :db
                       assoc db :sessions $ assoc (:sessions db) sid next-sess
                       , :dirty false
                 (:none)
                   let
-                      new-user $ UserRecord :id op-id :name username :nickname (Some username) :avatar None :password $ std-pure/md5 password
+                      new-user $ cr/UserRecord :id op-id :name username :nickname (Some username) :avatar None :password $ std-pure/md5 password
                       next-sess $ assoc sess :user-id $ Some op-id
                       next-sessions $ assoc (:sessions db) sid next-sess
                       next-users $ assoc (:users db) op-id new-user
@@ -1438,7 +1489,7 @@
                 let
                     sess $ .unwrap-or
                       &map:get (:sessions db) sid
-                      empty-session sid
+                      cr/empty-session sid
                     next-sess $ assoc sess :router router
                   ApplyOutcome :db
                     assoc db :sessions $ assoc (:sessions db) sid next-sess
@@ -1451,53 +1502,11 @@
             :db $ apply-wire-op db op sid op-id op-time
           :examples $ []
           :schema $ quote $ Fn DoctalkDb WireOp Number String Number (-> DoctalkDb)
-        'cat $ %{} 'CodeEntry (:doc "|Concatenate a list of strings")
-          :code $ quote $ defn cat (xs)
-            foldl xs | $ fn (acc item) (&str:concat acc item)
-          :examples $ []
-          :schema $ quote $ Fn (List String) (-> String)
-        'default-router $ %{} 'CodeEntry (:doc "|Default initial router state")
-          :code $ quote $ defn default-router () (RouterState :name :home :title None :data None)
-          :examples $ []
-          :schema $ quote $ Fn (-> RouterState)
-        'diff-client-twig $ %{} 'CodeEntry
-          :doc "|Diff previous TwigVal option against next TwigVal and emit :patch ws-edn frame"
-          :code $ quote $ defn diff-client-twig (prev? next-view)
-            let
-                changes $ match prev?
-                  (:none)
-                    [] $ edn-diff/TwigChange :replace next-view
-                  (:some prev-view) (edn-diff/diff-twig-val prev-view next-view)
-              if
-                &= 0 $ &list:count changes
-                , None $ Some $ edn-diff/format-patch-frame changes
-          :examples $ []
-          :schema $ quote $ Fn (Option edn-diff/TwigVal) edn-diff/TwigVal
-            -> $ Option String
         'empty-db $ %{} 'CodeEntry (:doc "|Construct empty DoctalkDb")
           :code $ quote $ defn empty-db ()
             DoctalkDb :sessions ({}) :users ({}) :pages $ {}
           :examples $ []
           :schema $ quote $ Fn (-> DoctalkDb)
-        'empty-session $ %{} 'CodeEntry
-          :doc "|Construct fresh disconnected SessionRecord for sid"
-          :code $ quote $ defn empty-session (sid)
-            SessionRecord :id sid :user-id None :nickname None :router (default-router) :messages $ {}
-          :examples $ []
-          :schema $ quote $ Fn Number (-> SessionRecord)
-        'find-user-by-name $ %{} 'CodeEntry (:doc "|Find UserRecord matching username")
-          :code $ quote $ defn find-user-by-name (users username)
-            &map:fold-kv users None $ fn (acc _k user)
-              match acc
-                (:some _) acc
-                (:none)
-                  if
-                    &= (:name user) username
-                    Some user
-                    , None
-          :examples $ []
-          :schema $ quote $ Fn (Map String UserRecord) String
-            -> $ Option UserRecord
         'fmt-db-snapshot $ %{} 'CodeEntry
           :doc "|Format DoctalkDb users and pages into doctalk.cirru compatible Cirru EDN"
           :code $ quote $ defn fmt-db-snapshot (db)
@@ -1509,8 +1518,8 @@
                 users-body $ if
                   &= (&list:count user-entries) 0
                   , "|({})" $ &str:concat "|({} "
-                    &str:concat (join-spaces user-entries) "|)"
-              cat $ [] "|{} (:sessions ({})) (:users " users-body "|) (:pages "
+                    &str:concat (cirru/join-spaces user-entries) "|)"
+              cirru/cat $ [] "|{} (:sessions ({})) (:users " users-body "|) (:pages "
                 fmt-pages-map $ :pages db
                 , "|)\n"
           :examples $ []
@@ -1525,13 +1534,13 @@
                       &str:concat "| " $ &str:concat (cirru/fmt-str v) "|)"
               if
                 &= (&list:count entries) 0
-                , "|({})" $ &str:concat "|({} " $ &str:concat (join-spaces entries) "|)"
+                , "|({})" $ &str:concat "|({} " $ &str:concat (cirru/join-spaces entries) "|)"
           :examples $ []
           :schema $ quote $ Fn (Map String String) (-> String)
         'fmt-user-record $ %{} 'CodeEntry
           :doc "|Format UserRecord as plain {} Cirru EDN map for persistence"
           :code $ quote $ defn fmt-user-record (u)
-            cat $ [] "|({} (:id "
+            cirru/cat $ [] "|({} (:id "
               cirru/fmt-str $ :id u
               , "|) (:name "
                 cirru/fmt-str $ :name u
@@ -1543,13 +1552,7 @@
                       cirru/fmt-str $ :password u
                       , "|))"
           :examples $ []
-          :schema $ quote $ Fn UserRecord (-> String)
-        'join-spaces $ %{} 'CodeEntry (:doc "|Join a list of strings with single spaces")
-          :code $ quote $ defn join-spaces (xs)
-            foldl xs | $ fn (acc item)
-              if (&= acc |) item $ &str:concat acc $ &str:concat "| " item
-          :examples $ []
-          :schema $ quote $ Fn (List String) (-> String)
+          :schema $ quote $ Fn cr/UserRecord (-> String)
         'parse-credentials-pair $ %{} 'CodeEntry
           :doc "|Decode [username password] pair from EdnDoc index"
           :code $ quote $ defn parse-credentials-pair (doc idx)
@@ -1567,10 +1570,10 @@
                         cirru/as-string doc $ &list:nth xs 1
                         (:err msg) (Result :err msg)
                         (:ok p)
-                          Result :ok $ CredentialsPair :username u :password p
+                          Result :ok $ cr/CredentialsPair :username u :password p
           :examples $ []
           :schema $ quote $ Fn cirru/EdnDoc Number
-            -> $ Result CredentialsPair String
+            -> $ Result cr/CredentialsPair String
         'parse-db-snapshot $ %{} 'CodeEntry
           :doc "|Parse doctalk.cirru Cirru EDN text into closed DoctalkDb"
           :code $ quote $ defn parse-db-snapshot (raw)
@@ -1611,13 +1614,13 @@
             -> $ Result DoctalkDb String
           :tests $ [] $ %{} 'TestEntry (:name |roundtrips-users-and-pages)
             :code $ quote $ let
-                user $ UserRecord :id |u1 :name |alice :nickname (Some |Alice) :avatar None :password $ std-pure/md5 |secret
+                user $ cumulo-reel.realtime/UserRecord :id |u1 :name |alice :nickname (Some |Alice) :avatar None :password $ calcit.std.pure/md5 |secret
                 empty-sess $ {}
                 users $ {} $ |u1 user
                 pages $ {} $ |doc-1 "|Hello Doctalk"
-                db $ DoctalkDb :sessions empty-sess :users users :pages pages
-                txt $ fmt-db-snapshot db
-                restored $ .unwrap $ parse-db-snapshot txt
+                db $ app.wasi-model/DoctalkDb :sessions empty-sess :users users :pages pages
+                txt $ app.wasi-model/fmt-db-snapshot db
+                restored $ .unwrap $ app.wasi-model/parse-db-snapshot txt
               assert=
                 &map:count $ :users restored
                 , 1
@@ -1696,10 +1699,10 @@
                   match rtitle?
                     (:err msg) (Result :err msg)
                     (:ok rt)
-                      Result :ok $ RouterState :name rname :data rd :title rt
+                      Result :ok $ cr/RouterState :name rname :data rd :title rt
           :examples $ []
           :schema $ quote $ Fn cirru/EdnDoc Number
-            -> $ Result RouterState String
+            -> $ Result cr/RouterState String
         'parse-user-record $ %{} 'CodeEntry (:doc "|Decode persisted UserRecord from doctalk.cirru")
           :code $ quote $ defn parse-user-record (doc fallback-id idx)
             let
@@ -1731,10 +1734,10 @@
                       match avatar?
                         (:err msg) (Result :err msg)
                         (:ok av)
-                          Result :ok $ UserRecord :id (.unwrap-or uid fallback-id) :name uname :nickname nick :avatar av :password pwd
+                          Result :ok $ cr/UserRecord :id (.unwrap-or uid fallback-id) :name uname :nickname nick :avatar av :password pwd
           :examples $ []
           :schema $ quote $ Fn cirru/EdnDoc String Number
-            -> $ Result UserRecord String
+            -> $ Result cr/UserRecord String
         'parse-users-loop $ %{} 'CodeEntry
           :doc "|Decode Map String UserRecord entries from doctalk.cirru"
           :code $ quote $ defn parse-users-loop (doc pairs idx len acc)
@@ -1751,8 +1754,8 @@
                       (:ok u)
                         recur doc pairs (&+ idx 1) len $ assoc acc k u
           :examples $ []
-          :schema $ quote $ Fn cirru/EdnDoc (List cirru/EdnMapPair) Number Number (Map String UserRecord)
-            -> $ Result (Map String UserRecord) String
+          :schema $ quote $ Fn cirru/EdnDoc (List cirru/EdnMapPair) Number Number (Map String cr/UserRecord)
+            -> $ Result (Map String cr/UserRecord) String
         'parse-wire-op-doc $ %{} 'CodeEntry (:doc "|Decode parsed wire tuple into closed WireOp")
           :code $ quote $ defn parse-wire-op-doc (doc items tag)
             if
@@ -1811,51 +1814,35 @@
                 sess-count $ &map:count $ :sessions db
                 user-val $ match user?
                   (:none) (edn-diff/TwigVal :nil)
-                  (:some user) (twig-user-view user)
+                  (:some user) (cr/twig-user-view user)
+                route $ :router sess
+                sess-route-str $ route-tag->str $ :name route
                 router-val $ match user?
                   (:none) (edn-diff/TwigVal :nil)
                   (:some _user)
                     let
-                        route $ :router sess
                         rname $ :name route
                         route-data $ cond
                             &= rname :home
                             twig-pages-map $ :pages db
                           (&= rname :profile)
-                            twig-profile-map $ project-members (:sessions db) (:users db)
+                            cr/twig-profile-map $ cr/project-members (:sessions db) (:users db)
                           true $ edn-diff/TwigVal :map $ []
                       edn-diff/TwigVal :map $ []
                         edn-diff/twig-entry-tag |name $ edn-diff/TwigVal :tag $ route-tag->str rname
-                        edn-diff/twig-entry-tag |title $ twig-opt-str $ :title route
+                        edn-diff/twig-entry-tag |title $ edn-diff/twig-opt-str $ :title route
                         edn-diff/twig-entry-tag |data route-data
                         edn-diff/twig-entry-tag |router $ edn-diff/TwigVal :nil
               edn-diff/TwigVal :map $ []
                 edn-diff/twig-entry-tag |logged-in? $ edn-diff/TwigVal :bool logged-in?
-                edn-diff/twig-entry-tag |session $ twig-session sess
+                edn-diff/twig-entry-tag |session $ cr/twig-session sess sess-route-str
                 edn-diff/twig-entry-tag |reel-length $ edn-diff/TwigVal :number reel-length
                 edn-diff/twig-entry-tag |user user-val
                 edn-diff/twig-entry-tag |router router-val
                 edn-diff/twig-entry-tag |count $ edn-diff/TwigVal :number sess-count
                 edn-diff/twig-entry-tag |color $ edn-diff/TwigVal :string color
           :examples $ []
-          :schema $ quote $ Fn DoctalkDb SessionRecord Number Number (-> edn-diff/TwigVal)
-        'project-members $ %{} 'CodeEntry
-          :doc "|Project connected sessions map sid -> Option username"
-          :code $ quote $ defn project-members (sessions users)
-            &map:fold-kv sessions ({})
-              fn (acc sid sess)
-                let
-                    uname $ match (:user-id sess)
-                      (:none) None
-                      (:some uid)
-                        match (&map:get users uid)
-                          (:none) None
-                          (:some u)
-                            Some $ :name u
-                  assoc acc sid uname
-          :examples $ []
-          :schema $ quote $ Fn (Map Number SessionRecord) (Map String UserRecord)
-            -> $ Map Number $ Option String
+          :schema $ quote $ Fn DoctalkDb cr/SessionRecord Number Number (-> edn-diff/TwigVal)
         'reel-op-mutates-storage? $ %{} 'CodeEntry
           :doc "|Check whether applying ReelOp updates persisted storage fields"
           :code $ quote $ defn reel-op-mutates-storage? (db op sid)
@@ -1865,7 +1852,7 @@
               (:domain domain-op)
                 match domain-op
                   (:user/sign-up username _)
-                    .none? $ find-user-by-name (:users db) username
+                    .none? $ cr/find-user-by-name (:users db) username
                   _ false
           :examples $ []
           :schema $ quote $ Fn DoctalkDb (cumulo-reel.core/ReelOp WireOp) Number (-> Bool)
@@ -1888,27 +1875,6 @@
               true |home
           :examples $ []
           :schema $ quote $ Fn Tag (-> String)
-        'twig-message $ %{} 'CodeEntry (:doc "|Encode MessageRecord into TwigVal")
-          :code $ quote $ defn twig-message (m)
-            edn-diff/TwigVal :map $ []
-              edn-diff/twig-entry-tag |id $ edn-diff/TwigVal :string $ :id m
-              edn-diff/twig-entry-tag |text $ edn-diff/TwigVal :string $ :text m
-          :examples $ []
-          :schema $ quote $ Fn MessageRecord (-> edn-diff/TwigVal)
-        'twig-messages-map $ %{} 'CodeEntry (:doc "|Encode Map String MessageRecord into TwigVal")
-          :code $ quote $ defn twig-messages-map (m)
-            edn-diff/TwigVal :map $ &map:fold-kv m ([])
-              fn (acc k msg)
-                append acc $ edn-diff/twig-entry-str k $ twig-message msg
-          :examples $ []
-          :schema $ quote $ Fn (Map String MessageRecord) (-> edn-diff/TwigVal)
-        'twig-opt-str $ %{} 'CodeEntry (:doc "|Encode Option String into TwigVal")
-          :code $ quote $ defn twig-opt-str (o)
-            match o
-              (:none) (edn-diff/TwigVal :nil)
-              (:some s) (edn-diff/TwigVal :string s)
-          :examples $ []
-          :schema $ quote $ Fn (Option String) (-> edn-diff/TwigVal)
         'twig-pages-map $ %{} 'CodeEntry (:doc "|Encode Map String String pages into TwigVal")
           :code $ quote $ defn twig-pages-map (m)
             edn-diff/TwigVal :map $ &map:fold-kv m ([])
@@ -1916,49 +1882,10 @@
                 append acc $ edn-diff/twig-entry-str k $ edn-diff/TwigVal :string v
           :examples $ []
           :schema $ quote $ Fn (Map String String) (-> edn-diff/TwigVal)
-        'twig-profile-map $ %{} 'CodeEntry
-          :doc "|Encode Map Number Option String profile map into TwigVal"
-          :code $ quote $ defn twig-profile-map (m)
-            edn-diff/TwigVal :map $ &map:fold-kv m ([])
-              fn (acc sid uname?)
-                append acc $ edn-diff/twig-entry-num sid $ twig-opt-str uname?
-          :examples $ []
-          :schema $ quote $ Fn
-            Map Number $ Option String
-            -> edn-diff/TwigVal
-        'twig-router-state $ %{} 'CodeEntry (:doc "|Encode RouterState into TwigVal")
-          :code $ quote $ defn twig-router-state (r)
-            edn-diff/TwigVal :map $ []
-              edn-diff/twig-entry-tag |name $ edn-diff/TwigVal :tag $ route-tag->str (:name r)
-              edn-diff/twig-entry-tag |title $ twig-opt-str $ :title r
-              edn-diff/twig-entry-tag |data $ twig-opt-str $ :data r
-              edn-diff/twig-entry-tag |router $ edn-diff/TwigVal :nil
-          :examples $ []
-          :schema $ quote $ Fn RouterState (-> edn-diff/TwigVal)
-        'twig-session $ %{} 'CodeEntry (:doc "|Encode SessionRecord into TwigVal")
-          :code $ quote $ defn twig-session (s)
-            edn-diff/TwigVal :map $ []
-              edn-diff/twig-entry-tag |id $ edn-diff/TwigVal :number $ :id s
-              edn-diff/twig-entry-tag |user-id $ twig-opt-str $ :user-id s
-              edn-diff/twig-entry-tag |nickname $ twig-opt-str $ :nickname s
-              edn-diff/twig-entry-tag |router $ twig-router-state $ :router s
-              edn-diff/twig-entry-tag |messages $ twig-messages-map $ :messages s
-          :examples $ []
-          :schema $ quote $ Fn SessionRecord (-> edn-diff/TwigVal)
-        'twig-user-view $ %{} 'CodeEntry
-          :doc "|Encode UserRecord public projection (excluding password)"
-          :code $ quote $ defn twig-user-view (u)
-            edn-diff/TwigVal :map $ []
-              edn-diff/twig-entry-tag |id $ edn-diff/TwigVal :string $ :id u
-              edn-diff/twig-entry-tag |name $ edn-diff/TwigVal :string $ :name u
-              edn-diff/twig-entry-tag |nickname $ twig-opt-str $ :nickname u
-              edn-diff/twig-entry-tag |avatar $ twig-opt-str $ :avatar u
-          :examples $ []
-          :schema $ quote $ Fn UserRecord (-> edn-diff/TwigVal)
       :ns $ %{} 'NsEntry
         :doc "|Closed-type WASI domain model and TwigVal projection for Doctalk"
         :code $ quote $ ns app.wasi-model
-          :require (calcit.std.cirru-edn :as cirru) (calcit.std.pure :as std-pure) (recollect.edn-diff :as edn-diff)
+          :require (calcit.std.cirru-edn :as cirru) (calcit.std.pure :as std-pure) (cumulo-reel.realtime :as cr) (recollect.edn-diff :as edn-diff)
     'app.wasi-server $ %{} 'FileEntry
       :defs $ {}
         '*client-caches $ %{} 'CodeEntry
@@ -1974,29 +1901,11 @@
               reel/TypedReelState model/DoctalkDb model/WireOp Number String
           :examples $ []
           :schema $ quote $ Ref (reel/TypedReelState model/DoctalkDb model/WireOp Number String)
-        'EngineError $ %{} 'CodeEntry
-          :doc "|Closed Component boundary error enum in intentional non-alphabetical order"
-          :code $ quote $ defenum EngineError (:invalid-wire String) (:invalid-snapshot String) (:unknown-op String)
-          :examples $ []
-          :schema $ quote EnumDef
-        'OutboundFrame $ %{} 'CodeEntry
-          :doc "|Outbound ws-edn patch frame addressed to a client session"
-          :code $ quote $ defstruct OutboundFrame (:sid UInt32) (:payload String)
-          :examples $ []
-          :schema $ quote StructDef
-        'StepResult $ %{} 'CodeEntry
-          :doc "|Batch step outcome in intentional non-alphabetical field order"
-          :code $ quote $ defstruct StepResult
-            :frames $ List app.wasi-server/OutboundFrame
-            :dirty Bool
-            :reel-length UInt32
-          :examples $ []
-          :schema $ quote StructDef
         'SyncAcc $ %{} 'CodeEntry
           :doc "|Pure accumulator holding updated session TwigVal caches and outbound patch frames"
           :code $ quote $ defstruct SyncAcc
             :caches $ Map Number edn-diff/TwigVal
-            :frames $ List app.wasi-server/OutboundFrame
+            :frames $ List wss.realtime/OutboundFrame
           :examples $ []
           :schema $ quote StructDef
         'export-snapshot $ %{} 'CodeEntry
@@ -2010,7 +1919,7 @@
           :code $ quote $ defwasm-export init-state (snapshot-edn)
             match (model/parse-db-snapshot snapshot-edn)
               (:err msg)
-                Result :err $ EngineError :invalid-snapshot msg
+                Result :err $ rt/EngineError :invalid-snapshot msg
               (:ok db)
                 do
                   reset! *reel $ assert-type (reel/init-typed-reel db) (reel/TypedReelState model/DoctalkDb model/WireOp Number String)
@@ -2018,7 +1927,7 @@
                   Result :ok &unit
           :examples $ []
           :schema $ quote $ Fn String
-            -> $ Result Unit EngineError
+            -> $ Result Unit rt/EngineError
             :features :state
         'main! $ %{} 'CodeEntry
           :doc "|Entry stub for native calcit check/test compatibility"
@@ -2036,11 +1945,11 @@
               reset! *reel next-reel
               let
                   frames $ sync-all-sessions! now-num
-                Result :ok $ StepResult :frames frames :dirty false :reel-length $ to-u32
+                Result :ok $ rt/StepResult :frames frames :dirty false :reel-length $ rt/to-u32
                   &list:count $ :records next-reel
           :examples $ []
           :schema $ quote $ Fn UInt32 UInt64
-            -> $ Result StepResult EngineError
+            -> $ Result rt/StepResult rt/EngineError
             :features :state
         'on-disconnect $ %{} 'CodeEntry
           :doc "|Handle WebSocket disconnect and notify interested sessions"
@@ -2055,11 +1964,11 @@
               swap! *client-caches dissoc sid-num
               let
                   frames $ sync-all-sessions! now-num
-                Result :ok $ StepResult :frames frames :dirty false :reel-length $ to-u32
+                Result :ok $ rt/StepResult :frames frames :dirty false :reel-length $ rt/to-u32
                   &list:count $ :records next-reel
           :examples $ []
           :schema $ quote $ Fn UInt32 UInt64
-            -> $ Result StepResult EngineError
+            -> $ Result rt/StepResult rt/EngineError
             :features :state
         'on-message $ %{} 'CodeEntry
           :doc "|Decode and apply one ws-edn client message via cumulo-reel.core/reel-reducer-pure"
@@ -2069,12 +1978,7 @@
                 now-num $ &+ now-ms 0
               match (model/parse-reel-op payload)
                 (:err msg)
-                  if
-                    and
-                      &>= (&str:count msg) 8
-                      &= (&str:slice msg 0 8) "|Unknown "
-                    Result :err $ EngineError :unknown-op msg
-                    Result :err $ EngineError :invalid-wire msg
+                  Result :err $ rt/classify-wire-error msg
                 (:ok action)
                   let
                       prev-reel @*reel
@@ -2083,16 +1987,16 @@
                     reset! *reel next-reel
                     let
                         frames $ sync-all-sessions! now-num
-                      Result :ok $ StepResult :frames frames :dirty dirty :reel-length $ to-u32
+                      Result :ok $ rt/StepResult :frames frames :dirty dirty :reel-length $ rt/to-u32
                         &list:count $ :records next-reel
           :examples $ []
           :schema $ quote $ Fn UInt32 String String UInt64
-            -> $ Result StepResult EngineError
+            -> $ Result rt/StepResult rt/EngineError
             :features :state
           :tests $ [] $ %{} 'TestEntry (:name |multi-session-profile-and-snapshot-restore)
             :code $ quote $ let
                 _0 $ .unwrap $ init-state |
-                r0 $ .unwrap $ on-connect (to-u32 1) (to-u64 100)
+                r0 $ .unwrap $ on-connect (rt/to-u32 1) (rt/to-u64 100)
                 _1 $ assert= 1 $ &list:count (:frames r0)
                 p0 $ :payload $ &list:nth (:frames r0) 0
                 c0 $ recollect.schema/decode-changes $ .unwrap
@@ -2101,9 +2005,9 @@
                   (:ok v) v
                   (:err e)
                     raise $ str e
-                r1 $ .unwrap $ on-message (to-u32 1)
+                r1 $ .unwrap $ on-message (rt/to-u32 1)
                   format-cirru-edn $ :: :user/sign-up $ [] |alice |123456
-                  , |u1 (to-u64 101)
+                  , |u1 (rt/to-u64 101)
                 _2 $ assert= true $ :dirty r1
                 _3 $ assert= 1 $ &+ (:reel-length r1) 0
                 p1 $ :payload $ &list:nth (:frames r1) 0
@@ -2116,13 +2020,13 @@
                       raise $ str e
                   Map Tag Dynamic
                 _4 $ assert= (Some true) (&map:get s1 :logged-in?)
-                r2 $ .unwrap $ on-connect (to-u32 2) (to-u64 102)
-                r3 $ .unwrap $ on-message (to-u32 2)
+                r2 $ .unwrap $ on-connect (rt/to-u32 2) (rt/to-u64 102)
+                r3 $ .unwrap $ on-message (rt/to-u32 2)
                   format-cirru-edn $ :: :user/log-in $ [] |alice |123456
-                  , |op2 (to-u64 103)
-                r4 $ .unwrap $ on-message (to-u32 1)
+                  , |op2 (rt/to-u64 103)
+                r4 $ .unwrap $ on-message (rt/to-u32 1)
                   format-cirru-edn $ :: :router/change $ {} (:name :profile)
-                  , |rt1 (to-u64 104)
+                  , |rt1 (rt/to-u64 104)
                 _5 $ assert= false $ :dirty r4
                 p4 $ :payload $ .unwrap
                   find (:frames r4)
@@ -2143,12 +2047,12 @@
                 snap $ export-snapshot
                 _7 $ assert= true $ .err? (init-state "|:: :bad (")
                 _8 $ assert= true $ .err?
-                  on-message (to-u32 1) "|:: :bogus/op nil" |bad $ to-u64 106
+                  on-message (rt/to-u32 1) "|:: :bogus/op nil" |bad $ rt/to-u64 106
                 _9 $ .unwrap $ init-state snap
-                r5 $ .unwrap $ on-connect (to-u32 3) (to-u64 200)
-                r6 $ .unwrap $ on-message (to-u32 3)
+                r5 $ .unwrap $ on-connect (rt/to-u32 3) (rt/to-u64 200)
+                r6 $ .unwrap $ on-message (rt/to-u32 3)
                   format-cirru-edn $ :: :user/log-in $ [] |alice |123456
-                  , |op3 (to-u64 201)
+                  , |op3 (rt/to-u64 201)
                 p6 $ :payload $ &list:nth (:frames r6) 0
                 changes6 $ recollect.schema/decode-changes $ .unwrap
                   nth (parse-cirru-edn p6) 1
@@ -2171,40 +2075,22 @@
                   let
                       next-view $ model/project-client-twig db sess rlen now-ms
                       prev? $ &map:get caches sid
-                      patch? $ model/diff-client-twig prev? next-view
+                      patch? $ edn-diff/diff-client-twig prev? next-view
                     match patch?
                       (:none) acc
                       (:some payload)
                         let
                             next-caches $ assoc (:caches acc) sid next-view
                             next-frames $ append (:frames acc)
-                              OutboundFrame :sid (to-u32 sid) :payload payload
+                              rt/OutboundFrame :sid (rt/to-u32 sid) :payload payload
                           SyncAcc :caches next-caches :frames next-frames
               reset! *client-caches $ :caches next-state
               :frames next-state
           :examples $ []
           :schema $ quote $ Fn Number
-            -> $ List OutboundFrame
+            -> $ List rt/OutboundFrame
             :features :state
-        'to-u32 $ %{} 'CodeEntry
-          :doc "|Clamp runtime Number to UInt32 refinement for WIT boundary"
-          :code $ quote $ defn to-u32 (n)
-            match (number->uint32 n)
-              (:ok v) v
-              (:err _)
-                .unwrap $ number->uint32 0
-          :examples $ []
-          :schema $ quote $ Fn Number (-> UInt32)
-        'to-u64 $ %{} 'CodeEntry
-          :doc "|Clamp runtime Number to UInt64 refinement for WIT boundary"
-          :code $ quote $ defn to-u64 (n)
-            match (number->uint64 n)
-              (:ok v) v
-              (:err _)
-                .unwrap $ number->uint64 0
-          :examples $ []
-          :schema $ quote $ Fn Number (-> UInt64)
       :ns $ %{} 'NsEntry
-        :doc "|WASI Component boundary server adapter for Doctalk backed by cumulo-reel.core and recollect.edn-diff"
+        :doc "|WASI Component boundary server adapter for Doctalk backed by cumulo-reel.core, recollect.edn-diff, and wss.realtime"
         :code $ quote $ ns app.wasi-server
-          :require (app.wasi-model :as model) (cumulo-reel.core :as reel) (recollect.edn-diff :as edn-diff)
+          :require (app.wasi-model :as model) (cumulo-reel.core :as reel) (recollect.edn-diff :as edn-diff) (wss.realtime :as rt)

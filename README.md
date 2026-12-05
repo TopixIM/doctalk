@@ -2,6 +2,10 @@
 DOC TALK
 ----
 
+### Calcit 0.60.0 与 WASI 实时服务端
+
+从源码构建时，前后端配套使用正式 Calcit `0.60.0` 与 `@calcit/procs 0.60.0`；服务端由 `caps` 自动构建 `calcit.std 0.2.72` 与 `calcit-wss 0.3.0`。依赖图对齐 Cumulo Reel `0.3.19`、WS-EDN `0.3.12` 与 Recollect `0.3.22`。WASI 实时状态机通过 `yarn build-wasi` 编译至 gitignored `.calcit/wasi-out/program.wasm`，并通过 `yarn run-wasi-server`（`app.wasi-host`）启动，详见 [docs/wasi-pilot.md](docs/wasi-pilot.md)。
+
 ### Calcit 0.58.2
 
 从源码构建时，前后端配套使用正式 Calcit 0.58.2，浏览器运行时使用
