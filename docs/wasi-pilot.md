@@ -1,54 +1,42 @@
-# Doctalk Wasmtime WASI 试点架构与验证说明
+# Doctalk WASI 实时服务端架构与验证说明
 
-本试点在保留既有 `:default`（浏览器客户端）与 `:server`（原生服务端）入口不变的前提下，将 `doctalk` 的核心实时状态引擎编译为独立的 WASM Component（[wit/doctalk-realtime.wit](../wit/doctalk-realtime.wit)），并由轻量 Rust Wasmtime 宿主（[wasi-host/](../wasi-host/)）提供 RFC 6455 WebSocket、HTTP `/health` 与 `doctalk.cirru` 原子持久化。
+Doctalk 在保留 `:default`（浏览器客户端）与 `:server`（原生服务端）入口的同时，通过 `calcit wasi --world realtime` 直接从 `calcit.cirru` 编译 `calcit:realtime@0.1.0` 状态机 WASI Component，并由 `calcit-wss` 的 `wss.wasi/wss-serve-realtime-component!` 提供 WebSocket、HTTP `/health` 与 `doctalk.cirru` 原子持久化。项目仓库中不保留 Rust 宿主源码、WIT 定义或预编译 `.wasm` 产物。
 
 ## 架构分层
 
-1. **生态复用的纯 Static Core 能力**（由已发布版本提供：`calcit 0.59.1`、`calcit.std 0.2.71`、`cumulo-reel.calcit 0.3.18`、`recollect 0.3.21`）
-   - **`calcit.std.cirru-edn`**（`AstNode`、`EdnDoc`、`parse-cirru-edn-doc`、`fmt-str` 等）：纯 Static Core 扁平索引竞技场 Cirru EDN 解析与叶节点格式化，统一解析单行 `ws-edn` 与多行 `doctalk.cirru` 快照。
-   - **`calcit.std.pure`**（`md5`、`hex-color-from-seed`）：提供纯 Static Core RFC 1321 MD5 与 53-bit 安全的确定性配色函数，兼容 Native / JS / WASM。
-   - **`cumulo-reel.core`**（`TypedReelState`、`init-typed-reel`、`reel-reducer-pure`）：无副作用与反射边界的纯闭合类型状态历史驱动。
-   - **`recollect.edn-diff`**（`TwigKey`、`TwigEntry`、`TwigVal`、`TwigChange`、`diff-twig-val`、`format-patch-frame`）：纯闭合类型结构差异与 `:: :patch $ [] ...` 增量报文生成，兼容客户端 `recollect.schema/decode-changes` 与 `recollect.patch/try-patch-twig`。
-2. **`app.wasi-model`**（闭合领域模型与 `TwigVal` 投影）
-   - 领域记录闭合为 `defstruct` / `defenum`（`RouterState`、`UserRecord`、`SessionRecord`、`DoctalkDb`、`WireOp`）。
-   - 直接复用 `calcit.std.cirru-edn`、`calcit.std.pure` 与 `recollect.edn-diff`，按 `doctalk.cirru` 持久化 `:users` 与 `:pages` 映射，并按 `app.twig.container/twig-container` 契约将 `:home` `:pages` 与 `:profile` 在线成员投影到 `:router :data`。
-3. **`app.wasi-server`**（WIT Component 导出边界）
-   - 状态存储在 `cumulo-reel.core/TypedReelState`，通过闭合 `SyncAcc` 对 `*client-caches` 进行纯 `&map:fold-kv` 折叠，并支持 `:reel/reset` / `:reel/merge` 与全部 `WireOp`。
-   - 导出 `init-state`、`on-connect`、`on-message`、`on-disconnect`、`export-snapshot`（以显式非字母序结构体/枚举 `OutboundFrame`、`StepResult`、`EngineError` 跨边界传输）。
-4. **`wasi-host/`**（Wasmtime 宿主）
-   - 基于 `wasmtime = "=48.0.7"` 与 `StoreLimitsBuilder`（线性内存上限 8 MiB）实例化组件，单线程串行驱动组件状态机。
-   - 在同一监听端口提供 `GET /health`（返回 `200 OK` / `ok`）与 `/`、`/ws` WebSocket 升级，按 `dirty` 标志原子写入 `doctalk.cirru`。
+1. **生态共享模块**（`calcit 0.60.0`、`calcit.std 0.2.72`、`calcit-wss 0.3.0`、`cumulo-reel.calcit 0.3.19`、`recollect 0.3.22`）
+   - `calcit.std.cirru-edn` 与 `calcit.std.pure`：提供 `EdnDoc` 解析、叶节点与字符串拼接（`cat`、`join-spaces`），以及 Pure MD5 / 配色计算。
+   - `recollect.edn-diff`：提供 `TwigVal` 投影、增量 `diff-client-twig` 与 `format-patch-frame`。
+   - `cumulo-reel.core` 与 `cumulo-reel.realtime`：提供 `TypedReelState` 以及通用会话/用户/路由/消息结构与视图编码（`UserRecord`、`SessionRecord`、`RouterState`、`MessageRecord`、`twig-*`、`project-members`、`find-user-by-name`）。
+   - `wss.realtime` 与 `wss.wasi`：提供 `calcit:realtime@0.1.0` 共享边界类型（`OutboundFrame`、`StepResult`、`EngineError`）与 `wss-serve-realtime-component!` 原生 Wasmtime 宿主（依赖由 `caps` 自动构建）。
+2. **`app.wasi-model` & `app.wasi-server`**（Doctalk 领域状态机与 WASI 导出入口）
+   - 仅保留 Doctalk 专属数据结构（`DoctalkDb`、`WireOp`）、状态归约、`doctalk.cirru` 编解码与页面路由投影。
+   - `app.wasi-server` 导出 `init-state`、`on-connect`、`on-message`、`on-disconnect`、`export-snapshot` 5 个状态函数。
+3. **`app.wasi-host`**（纯 Calcit WASI 宿主启动入口）
+   - 通过 `RealtimeHostConfig` 读取 `PORT`（或 `port`，默认 `15021`）、`HOST`（默认 `127.0.0.1`）、`DOCTALK_COMPONENT`（默认 `.calcit/wasi-out/program.wasm`）与 `DOCTALK_STORAGE`（默认 `doctalk.cirru`），调用 `wss.wasi/wss-serve-realtime-component!` 启动服务。
 
-## 构建、打包与验证命令
+## 构建与验证命令
 
 ```bash
-# 1. Calcit 类型检查与单元测试
-yarn check-client
-yarn check-server
-calcit calcit.cirru --entry server test --require-match
-calcit calcit.cirru --entry wasi-server test app.wasi-model --require-match
-calcit calcit.cirru --entry wasi-server test app.wasi-server --require-match
+# 1. 安装依赖与自动构建原生模块（wss.wasi / calcit.std）
+caps --strict --ci
+yarn install --immutable
+caps verify --toolchain
 
-# 2. 编译为 WASM Component 并打包 WIT
-calcit calcit.cirru --entry wasi-server wasm --boundary component --emit-path .calcit/wasi-out
-wasm-tools component embed wit/ --world realtime .calcit/wasi-out/program.wasm -o .calcit/wasi-out/embedded.wasm
-wasm-tools component new .calcit/wasi-out/embedded.wasm -o .calcit/wasi-out/doctalk-realtime.component.wasm
-wasm-tools validate --features all .calcit/wasi-out/doctalk-realtime.component.wasm
+# 2. 编译 WASI Component 到 gitignored 目录（.calcit/wasi-out/program.wasm）
+yarn build-wasi
 
-# 3. 运行 Rust Wasmtime 宿主测试（含实时多客户端 WebSocket 广播与重启持久化恢复）
-cd wasi-host
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+# 3. 检查与测试
+calcit calcit.cirru --entry wasi-server --check-only
+calcit calcit.cirru --entry wasi-host --check-only
+calcit calcit.cirru --entry wasi-server test --require-match
+node scripts/check-wasi-realtime.mjs
 
-# 4. 本地前后端联调启动示例
-# 终端 A（WASI 后端，默认监听 127.0.0.1:15021）
-cd wasi-host && PORT=15021 DOCTALK_COMPONENT=../.calcit/wasi-out/doctalk-realtime.component.wasm DOCTALK_STORAGE=../doctalk.cirru cargo run
-# 终端 B（Calcit JS 前端开发模式）
-calcit calcit.cirru js && vite --host 127.0.0.1 --port 4173
-# 然后打开 http://127.0.0.1:4173/?port=15021
+# 4. 本地启动 WASI 实时服务端
+yarn run-wasi-server
 ```
 
 ## 限制
 
-- `calcit-wasm` 的 `format-cirru-edn` 对容器输出设有限制深度（`32`）与单次字节上限（64 KiB），且名义结构体序列化为 `%{} 'StructName` 而非普通 `{}` 映射，因此 `app.wasi-model` 通过纯 Static Core 拼接生成普通 `{}` Cirru EDN `doctalk.cirru` 磁盘持久化格式，并通过 `calcit.std.cirru-edn` 解析任意规模快照。
+- `calcit-wasm` 的 `format-cirru-edn` 对容器输出设有限制深度（`32`）与单次字节上限（64 KiB），且名义结构体序列化为 `%{} 'StructName` 而非普通 `{}` 映射，因此 `app.wasi-model` 通过 `calcit.std.cirru-edn` 生成并解析 `doctalk.cirru`。
+- 运行 WASI 宿主需要 `caps` 在本地工具链完成 `calcit-wss 0.3.0` 原生动态库编译（需 Rust `>= 1.95.0`，推荐 `1.100.0`）。

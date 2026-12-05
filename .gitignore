@@ -18,4 +18,3 @@ storage.cirru
 backups/
 .pnp.cjs
 .pnp.loader.mjs
-wasi-host/target
