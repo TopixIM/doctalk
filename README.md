@@ -2,9 +2,9 @@
 DOC TALK
 ----
 
-### Calcit 0.60.1 与 WASI 实时服务端
+### Calcit 0.61.0 与 WASI 实时服务端
 
-从源码构建时，前后端配套使用正式 Calcit `0.60.1` 与 `@calcit/procs 0.60.1`；服务端由 `caps` 自动构建 `calcit.std 0.2.72` 与 `calcit-wss 0.3.0`。依赖图对齐 Cumulo Reel `0.3.19`、WS-EDN `0.3.12` 与 Recollect `0.3.22`。WASI 实时状态机通过 `yarn build-wasi` 编译至 gitignored `.calcit/wasi-out/program.wasm`，并通过 `yarn run-wasi-server`（`app.wasi-host`）启动，详见 [docs/wasi-pilot.md](docs/wasi-pilot.md)。
+从源码构建时，前后端配套使用正式 Calcit `0.61.0` 与 `@calcit/procs 0.61.0`；服务端由 `caps` 自动构建 `calcit.std 0.2.72` 与 `calcit-wss 0.3.0`。依赖图对齐 Cumulo Reel `0.3.19`、WS-EDN `0.3.12` 与 Recollect `0.3.22`。WASI 实时状态机通过 `yarn build-wasi` 编译至 gitignored `.calcit/wasi-out/program.wasm`，并通过 `yarn run-wasi-server`（`app.wasi-host`）启动，详见 [docs/wasi-pilot.md](docs/wasi-pilot.md)。
 
 客户端使用按事件区分的类型化 WebSocket 回调。WebSocket 报文、已有存档格式及 `/servers/paste-sharing/` 部署路径沿用原合同。
 合并部署前仍需确认后端环境和前后端协同升级。

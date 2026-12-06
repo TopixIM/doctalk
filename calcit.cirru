@@ -96,7 +96,7 @@
                   match (decode-map-as kind 'Tag)
                     :patch $ let
                         changes $ schema/decode-nullable-field data :data recollect.schema/decode-changes
-                      when config/dev? $ js/console.log |Changes $ to-js-data changes
+                      when config/dev? $ js/console.log |Changes $ calcit.js/to-js-data changes
                       let
                           patched $ match @*store
                             (:some current) (patch-twig current changes)
