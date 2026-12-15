@@ -10,7 +10,7 @@
     :server $ {} (:description |) (:init-fn 'app.server/main!) (:mode :native) (:reload-fn 'app.server/reload!) (:target :native)
       :feature-policy $ {}
       :modules $ [] |recollect/ |cumulo-util.calcit/ |cumulo-reel.calcit/ |calcit.std/ |calcit-wss/
-      :type-slots $ {}
+      :type-slots $ {} $ :dispatch-op 'app.schema/ClientOp
     :wasi-host $ {} (:description |) (:init-fn 'app.wasi-host/main!) (:mode :native) (:reload-fn 'app.wasi-host/reload!) (:target :native)
       :feature-policy $ {}
       :modules $ [] |calcit-wss/ |calcit.std/
@@ -18,7 +18,7 @@
     :wasi-server $ {} (:description |) (:init-fn 'app.wasi-server/main!) (:mode :native) (:reload-fn 'app.wasi-server/reload!) (:target :wasm)
       :feature-policy $ {}
       :modules $ [] |recollect/ |calcit.std/ |cumulo-reel.calcit/ |calcit-wss/
-      :type-slots $ {}
+      :type-slots $ {} $ :dispatch-op 'app.schema/ClientOp
   :files $ {}
     'app.client $ %{} 'FileEntry
       :defs $ {}
@@ -46,6 +46,7 @@
                 closed $ fn (event)
                   hint-fn $ Fn js-ffi.browser/EventHost (-> Unit) (:features :io :js-ffi :state)
                   reset! *store None
+                  render-app!
                   js-ffi.shared/console-error! "|Lost connection!"
                   , &unit
                 received $ fn (raw)
@@ -62,9 +63,13 @@
           :code $ quote $ defn dispatch-action! (action)
             match action
               (:states cursor state)
-                reset! *states $ update-state-map-path @*states cursor state
+                do
+                  reset! *states $ update-state-map-path @*states cursor state
+                  render-app!
               (:login/state cursor state)
-                reset! *states $ update-state-map-path @*states cursor state
+                do
+                  reset! *states $ update-state-map-path @*states cursor state
+                  render-app!
               (:effect/connect) (connect!)
               (:session/remove-message id)
                 send-op! :session/remove-message $ Some $ {} (:id id)
@@ -91,8 +96,6 @@
             println "|Running mode:" $ if config/dev? |dev |release
             render-app!
             connect!
-            add-watch! *store :changes $ fn (store prev) (render-app!)
-            add-watch! *states :changes $ fn (states prev) (render-app!)
             on-page-touch $ fn () $ if (.none? @*store) (connect!) &unit
             println "|App started!"
           :examples $ []
@@ -126,9 +129,11 @@
                                     (:err err)
                                       println "|patch failed:" $ edn-diff/twig-patch-error-message err
                                     (:ok next-twig)
-                                      match next-twig
-                                        (:nil) (reset! *store None)
-                                        _ $ reset! *store $ Some next-twig
+                                      do
+                                        match next-twig
+                                          (:nil) (reset! *store None)
+                                          _ $ reset! *store $ Some next-twig
+                                        render-app!
                           _ $ println "|invalid patch payload:" data
                         println "|unknown server data kind:" kind
                     _ $ println "|unknown server data:" data
@@ -142,10 +147,7 @@
             if
               or (js-present? client-errors) (js-present? server-errors)
               hud-notify! |error $ str client-errors &newline server-errors
-              do (hud-notify! |inactive nil) (remove-watch! *store :changes) (remove-watch! *states :changes) (clear-cache!) (render-app!)
-                add-watch! *store :changes $ fn (store prev) (render-app!)
-                add-watch! *states :changes $ fn (states prev) (render-app!)
-                println "|Code updated."
+              do (hud-notify! |inactive nil) (clear-cache!) (render-app!) (println "|Code updated.")
             , &unit
           :examples $ []
           :schema $ quote $ Fn (-> Unit) (:features :io :js-ffi :state)
