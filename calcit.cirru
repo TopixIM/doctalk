@@ -147,7 +147,7 @@
             if
               or (js-present? client-errors) (js-present? server-errors)
               hud-notify! |error $ str client-errors &newline server-errors
-              do (hud-notify! |inactive nil) (clear-cache!) (render-app!) (println "|Code updated.")
+              do (hud-notify! |inactive |) (clear-cache!) (render-app!) (println "|Code updated.")
             , &unit
           :examples $ []
           :schema $ quote $ Fn (-> Unit) (:features :io :js-ffi :state)
@@ -176,8 +176,8 @@
                   Map Tag schema/WireEnvelopeValue
               (:none)
                 ws-send! $ assert-type
-                  {} (:kind :op) (:op op) (:data nil)
-                  Map Tag $ JsNullish Tag
+                  {} (:kind :op) (:op op)
+                  Map Tag Tag
             , &unit
           :examples $ []
           :schema $ quote $ Fn Tag (Option schema/WirePayload) (-> Unit) (:features :io :state)
@@ -225,10 +225,10 @@
                 let
                     state $ match (get states :data)
                       (:some raw-state)
-                        if
-                          .none? $ nil->option raw-state
-                          ContainerState :demo |
-                          decode-map-as raw-state 'app.comp.container/ContainerState
+                        match raw-state
+                          (Map m)
+                            decode-map-as m $ quote app.comp.container/ContainerState
+                          _ $ ContainerState :demo |
                       (:none) (ContainerState :demo |)
                     logged-in? $ schema/decode-nullable-field fields :logged-in? schema/decode-edn-bool
                     router $ schema/decode-nullable-field fields :router $ fn (value)
