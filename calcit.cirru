@@ -40,17 +40,17 @@
                 port $ .unwrap-or (js-ffi.shared/search-params-get params |port)
                   str $ :port config/site
                 opened $ fn (event)
-                  hint-fn $ Fn js-ffi.browser/EventHost (-> Unit) (:features :io :js-ffi :state)
+                  fn-type $ Fn js-ffi.browser/EventHost (-> Unit) (:features :io :js-ffi :state)
                   simulate-login!
                   , &unit
                 closed $ fn (event)
-                  hint-fn $ Fn js-ffi.browser/EventHost (-> Unit) (:features :io :js-ffi :state)
+                  fn-type $ Fn js-ffi.browser/EventHost (-> Unit) (:features :io :js-ffi :state)
                   reset! *store None
                   render-app!
                   js-ffi.shared/console-error! "|Lost connection!"
                   , &unit
                 received $ fn (raw)
-                  hint-fn $ Fn EdnValue (-> Unit) (:features :io :js-ffi :state)
+                  fn-type $ Fn EdnValue (-> Unit) (:features :io :js-ffi :state)
                   on-server-data raw
                   , &unit
               ws-edn.client/ws-connect-typed! (str |ws:// host |: port)
@@ -155,11 +155,10 @@
           :code $ quote $ defn render-app! ()
             let
                 store-map $ .map @*store $ fn (twig)
-                  hint-fn $ Fn edn-diff/TwigVal $ -> (Map Tag EdnValue)
                   schema/edn-tag-map $ edn-diff/twig-val->edn twig
               render! (mount-target) (comp-container @*states store-map)
                 fn (action)
-                  hint-fn $ Fn schema/ClientOp (-> Unit) (:features :io :state)
+                  fn-type $ Fn schema/ClientOp (-> Unit) (:features :io :state)
                   dispatch-action! action
           :examples $ []
           :schema $ quote $ Fn (-> Unit) (:features :io :state)
@@ -232,7 +231,6 @@
                       (:none) (ContainerState :demo |)
                     logged-in? $ schema/decode-nullable-field fields :logged-in? schema/decode-edn-bool
                     router $ schema/decode-nullable-field fields :router $ fn (value)
-                      hint-fn $ Fn EdnValue $ -> (Map Tag EdnValue)
                       match value
                         (:nil) ({})
                         _ $ schema/edn-tag-map value
@@ -260,7 +258,6 @@
                                 str "|backend data" $ .to-edn $ schema/tag-map->edn fields
                             :profile $ respo.schema/RenderNode :component $ comp-profile
                               schema/decode-nullable-field fields :user $ fn (value)
-                                hint-fn $ Fn EdnValue $ -> (Option String)
                                 match value
                                   (:nil) None
                                   _ $ schema/decode-optional-field (schema/edn-tag-map value) :name schema/decode-edn-string
@@ -283,9 +280,6 @@
                       , None
                     comp-messages session-messages ({})
                       fn (info d!)
-                        hint-fn $ Fn (Map Tag respo-message.schema/MessageField)
-                          Fn *dispatch-op $ -> Unit
-                          -> Unit
                         match (get info :id)
                           (:some id)
                             d! $ app.schema/ClientOp :session/remove-message $ decode-map-as id 'String
@@ -315,7 +309,7 @@
                 {}
                   :style $ {} (:cursor :pointer) (:line-height |32px)
                   :on-click $ fn (e d!)
-                    hint-fn $ Fn respo.schema/RespoEvent
+                    fn-type $ Fn respo.schema/RespoEvent
                       Fn *dispatch-op $ -> Unit
                       -> Unit
                     d! $ app.schema/ClientOp :effect/connect
@@ -373,7 +367,7 @@
                         :value $ :username state
                         :style ui/input
                         :on-input $ fn (e d!)
-                          hint-fn $ Fn respo.schema/RespoEvent
+                          fn-type $ Fn respo.schema/RespoEvent
                             Fn *dispatch-op $ -> Unit
                             -> Unit
                           d! $ app.schema/ClientOp :login/state cursor $ {}
@@ -385,7 +379,7 @@
                         :value $ :password state
                         :style ui/input
                         :on-input $ fn (e d!)
-                          hint-fn $ Fn respo.schema/RespoEvent
+                          fn-type $ Fn respo.schema/RespoEvent
                             Fn *dispatch-op $ -> Unit
                             -> Unit
                           d! $ app.schema/ClientOp :login/state cursor $ {}
@@ -410,7 +404,7 @@
         'on-submit $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn on-submit (username password signup?)
             fn (e dispatch!)
-              hint-fn $ Fn respo.schema/RespoEvent
+              fn-type $ Fn respo.schema/RespoEvent
                 Fn *dispatch-op $ -> Unit
                 -> Unit
                 :features :js-ffi
@@ -470,7 +464,7 @@
               div
                 {}
                   :on-click $ fn (e d!)
-                    hint-fn $ Fn respo.schema/RespoEvent
+                    fn-type $ Fn respo.schema/RespoEvent
                       Fn *dispatch-op $ -> Unit
                       -> Unit
                     d! $ app.schema/ClientOp :router/change $ {} (:name :home)
@@ -480,7 +474,7 @@
                 {}
                   :style $ {} $ :cursor |pointer
                   :on-click $ fn (e d!)
-                    hint-fn $ Fn respo.schema/RespoEvent
+                    fn-type $ Fn respo.schema/RespoEvent
                       Fn *dispatch-op $ -> Unit
                       -> Unit
                     d! $ app.schema/ClientOp :router/change $ {} (:name :profile)
@@ -529,7 +523,7 @@
                   {}
                     :style $ .merge ui/button
                     :on-click $ fn (e d!)
-                      hint-fn $ Fn respo.schema/RespoEvent
+                      fn-type $ Fn respo.schema/RespoEvent
                         Fn *dispatch-op $ -> Unit
                         -> Unit
                         :features :io :js-ffi
@@ -540,7 +534,7 @@
                   {}
                     :style $ .merge ui/button $ {} (:color :red) (:border-color :red)
                     :on-click $ fn (e dispatch!)
-                      hint-fn $ Fn respo.schema/RespoEvent
+                      fn-type $ Fn respo.schema/RespoEvent
                         Fn *dispatch-op $ -> Unit
                         -> Unit
                         :features :js-ffi
@@ -886,7 +880,6 @@
             let
                 fields $ edn-tag-map raw
                 router-val $ decode-nullable-field fields :router $ fn (value)
-                  hint-fn $ Fn EdnValue $ -> (Map Tag EdnValue)
                   match value
                     (:nil) ({})
                     _ $ edn-tag-map value
@@ -956,11 +949,11 @@
                   :messages messages-edn
                 assoc-present :user-id $ .map (:user-id session)
                   fn (s)
-                    hint-fn $ Fn String $ -> EdnValue
+                    fn-type $ Fn String $ -> EdnValue
                     EdnValue :string s
                 assoc-present :nickname $ .map (:nickname session)
                   fn (s)
-                    hint-fn $ Fn String $ -> EdnValue
+                    fn-type $ Fn String $ -> EdnValue
                     EdnValue :string s
           :examples $ []
           :schema $ quote $ Fn Session (-> EdnValue)
@@ -982,11 +975,11 @@
                 :password $ EdnValue :string $ :password user
               assoc-present :nickname $ .map (:nickname user)
                 fn (s)
-                  hint-fn $ Fn String $ -> EdnValue
+                  fn-type $ Fn String $ -> EdnValue
                   EdnValue :string s
               assoc-present :avatar $ .map (:avatar user)
                 fn (s)
-                  hint-fn $ Fn String $ -> EdnValue
+                  fn-type $ Fn String $ -> EdnValue
                   EdnValue :string s
           :examples $ []
           :schema $ quote $ Fn User (-> EdnValue)
@@ -1049,7 +1042,6 @@
                 port $ .unwrap-or
                   .map (get-env |port)
                     fn (text)
-                      hint-fn $ Fn String $ -> Number
                       .unwrap-or (parse-float text) default-port
                   , default-port
               run-server! port
@@ -1079,9 +1071,7 @@
                                 op $ schema/decode-nullable-field action :op schema/decode-edn-tag
                               if (= op :effect/persist) (persist-db!)
                                 dispatch!
-                                  schema/decode-nullable-field action :data $ fn (data)
-                                    hint-fn $ Fn EdnValue $ -> schema/ServerOp
-                                    schema/decode-operation op data
+                                  schema/decode-nullable-field action :data $ fn (data) (schema/decode-operation op data)
                                   , sid
                             println "|unknown action:" action
                         _ $ println "|unknown action:" action
@@ -1132,7 +1122,6 @@
             wss-serve!
               {} $ :port port
               fn (event)
-                hint-fn $ Fn wss.core/WssEvent $ -> Unit
                 match event
                   (:connect sid)
                     do
@@ -1158,7 +1147,6 @@
             let
                 reel-length $ .len $ :records reel
               wss-each! $ fn (sid)
-                hint-fn $ Fn Number $ -> Unit
                 let
                     db $ :db reel
                     session $ get (:sessions db) sid
@@ -1410,9 +1398,7 @@
                 username $ :username credentials
                 maybe-user $ find
                   .to-list $ distinct-values $ :users db
-                  fn (user)
-                    hint-fn $ Fn app.schema/User $ -> Bool
-                    matches-username? user username
+                  fn (user) (matches-username? user username)
                 session $ .unwrap $ get (:sessions db) sid
               match maybe-user
                 (:some user)
@@ -1445,9 +1431,7 @@
                 username $ :username credentials
                 maybe-user $ find
                   .to-list $ distinct-values $ :users db
-                  fn (user)
-                    hint-fn $ Fn app.schema/User $ -> Bool
-                    matches-username? user username
+                  fn (user) (matches-username? user username)
                 session $ .unwrap $ get (:sessions db) sid
               match maybe-user
                 (:some existing)
