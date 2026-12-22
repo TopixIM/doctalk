@@ -642,6 +642,7 @@
         'WireEnvelopeValue $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defunion WireEnvelopeValue Tag app.schema/WirePayload
           :examples $ []
+          :schema $ quote UnionDef
         'WireField $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defunion WireField String Tag
           :examples $ []
@@ -1229,7 +1230,7 @@
           :examples $ []
           :schema $ quote $ Fn app.schema/Database (Option app.schema/Session) Number
             -> $ Map Tag EdnValue
-            :features :js-ffi
+            :features :io :js-ffi
         'twig-members $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn twig-members (sessions users)
             filter-map-kv sessions $ fn (sid session)
