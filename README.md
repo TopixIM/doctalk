@@ -2,7 +2,7 @@
 DOC TALK
 ----
 
-> Source viewer: https://repo.calcit-lang.org/calcit-viewer/?repo=TopixIM/doctalk
+> Source viewer: <a href="https://repo.calcit-lang.org/calcit-viewer/?repo=TopixIM/doctalk" target="_blank" rel="noopener noreferrer">https://repo.calcit-lang.org/calcit-viewer/?repo=TopixIM/doctalk</a>
 
 ### Calcit 0.62.0 与 WASI 实时服务端
 
