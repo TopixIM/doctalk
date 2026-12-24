@@ -2009,9 +2009,7 @@
                   (:ok v) v
                   (:err e)
                     raise $ edn-diff/twig-patch-error-message e
-                r1 $ .unwrap $ on-message (rt/to-u32 1)
-                  format-cirru-edn $ :: :user/sign-up $ [] |alice |123456
-                  , |u1 (rt/to-u64 101)
+                r1 $ .unwrap $ on-message (rt/to-u32 1) "|:: :user/sign-up $ [] |alice |123456" |u1 (rt/to-u64 101)
                 _2 $ assert= true $ :dirty r1
                 _3 $ assert= 1 $ &+ (:reel-length r1) 0
                 p1 $ :payload $ &list:nth (:frames r1) 0
@@ -2027,12 +2025,8 @@
                   Some $ edn-diff/TwigVal :bool true
                   edn-diff/twig-map-find s1-entries $ edn-diff/TwigKey :tag |logged-in?
                 r2 $ .unwrap $ on-connect (rt/to-u32 2) (rt/to-u64 102)
-                r3 $ .unwrap $ on-message (rt/to-u32 2)
-                  format-cirru-edn $ :: :user/log-in $ [] |alice |123456
-                  , |op2 (rt/to-u64 103)
-                r4 $ .unwrap $ on-message (rt/to-u32 1)
-                  format-cirru-edn $ :: :router/change $ {} (:name :profile)
-                  , |rt1 (rt/to-u64 104)
+                r3 $ .unwrap $ on-message (rt/to-u32 2) "|:: :user/log-in $ [] |alice |123456" |op2 (rt/to-u64 103)
+                r4 $ .unwrap $ on-message (rt/to-u32 1) "|:: :router/change $ {} (:name :profile)" |rt1 (rt/to-u64 104)
                 _5 $ assert= false $ :dirty r4
                 p4 $ :payload $ .unwrap
                   find (:frames r4)
@@ -2059,9 +2053,7 @@
                   on-message (rt/to-u32 1) "|:: :bogus/op nil" |bad $ rt/to-u64 106
                 _9 $ .unwrap $ init-state snap
                 r5 $ .unwrap $ on-connect (rt/to-u32 3) (rt/to-u64 200)
-                r6 $ .unwrap $ on-message (rt/to-u32 3)
-                  format-cirru-edn $ :: :user/log-in $ [] |alice |123456
-                  , |op3 (rt/to-u64 201)
+                r6 $ .unwrap $ on-message (rt/to-u32 3) "|:: :user/log-in $ [] |alice |123456" |op3 (rt/to-u64 201)
                 p6 $ :payload $ &list:nth (:frames r6) 0
                 changes6 $ .unwrap $ edn-diff/parse-patch-frame p6
                 _10 $ assert= true $ &>= (&list:count changes6) 1
