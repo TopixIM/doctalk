@@ -203,13 +203,7 @@
                 div ({}) (comp-offline)
               (:some fields)
                 let
-                    state $ match (get states :data)
-                      (:some raw-state)
-                        match raw-state
-                          (Map m)
-                            decode-map-as m $ quote app.comp.container/ContainerState
-                          _ $ ContainerState :demo |
-                      (:none) (ContainerState :demo |)
+                    state $ .get $ use-state states app.comp.container/ContainerState (ContainerState :demo |)
                     logged-in? $ schema/decode-nullable-field fields :logged-in? schema/decode-edn-bool
                     router $ schema/decode-nullable-field fields :router $ fn (value)
                       match value
@@ -247,14 +241,7 @@
                               .to-edn $ schema/tag-map->edn router
                         (:none)
                           respo.schema/RenderNode :element $ <> $ .to-edn (schema/tag-map->edn router)
-                      respo.schema/RenderNode :component $ comp-login $ match
-                        get-state-at states $ [] :login :data
-                        (:some login-data)
-                          {}
-                            :cursor $ [] :login
-                            :data login-data
-                        (:none)
-                          {} $ :cursor $ [] :login
+                      respo.schema/RenderNode :component $ comp-login $ >> states :login
                     comp-status-color $ schema/decode-optional-field fields :color schema/decode-edn-string
                     if dev?
                       Some $ comp-inspect |Store fields $ {} (:bottom 0) (:left 0) (:max-width |100%)
@@ -320,7 +307,7 @@
           app.config :refer $ dev?
           app.schema :as schema
           app.config :as config
-          respo.cursor :refer $ get-state-at
+          respo.hooks :refer $ use-state
     'app.comp.login $ %{} 'FileEntry
       :defs $ {}
         'LoginState $ %{} 'CodeEntry
@@ -329,10 +316,9 @@
         'comp-login $ %{} 'CodeEntry
           :code $ quote $ defcomp comp-login (states)
             let
-                cursor $ decode-map-as
-                  .unwrap $ get states :cursor
-                  List app.schema/StateKey
-                state $ read-login-state states
+                state-slot $ use-state states app.comp.login/LoginState initial-state
+                cursor $ .cursor state-slot
+                state $ .get state-slot
               div
                 {} $ :style $ .merge ui/flex ui/center
                 div ({})
@@ -371,7 +357,7 @@
                     span $ {} (:inner-text "|Log in")
                       :style $ .merge ui/link
                       :on-click $ on-submit (:username state) (:password state) false
-          :schema $ quote $ Fn (Map respo.schema/CoordKey respo.schema/StateValue) (-> respo.schema/Component)
+          :schema $ quote $ Fn respo.schema/States (-> respo.schema/Component)
         'initial-state $ %{} 'CodeEntry
           :code $ quote $ def initial-state (LoginState :username | :password |)
           :schema $ quote LoginState
@@ -422,6 +408,7 @@
           respo-ui.core :as ui
           app.schema :as schema
           app.config :as config
+          respo.hooks :refer $ use-state
     'app.comp.navigation $ %{} 'FileEntry
       :defs $ {} $ 'comp-navigation
         %{} 'CodeEntry
