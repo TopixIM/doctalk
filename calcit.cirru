@@ -258,7 +258,7 @@
           :schema $ quote $ Fn (Map respo.schema/CoordKey respo.schema/StateValue)
             Option $ Map Tag EdnValue
             -> respo.schema/Component
-            :features :io
+            :features :io :state
         'comp-offline $ %{} 'CodeEntry
           :code $ quote $ defcomp comp-offline ()
             div
@@ -281,7 +281,7 @@
                       -> Unit
                     d! $ app.schema/ClientOp :effect/connect
                 <> "|No connection..." $ {} (:font-family ui/font-fancy) (:font-size 24)
-          :schema $ quote $ Fn (-> respo.schema/Component)
+          :schema $ quote $ Fn (-> respo.schema/Component) (:features :io :state)
         'comp-status-color $ %{} 'CodeEntry
           :code $ quote $ defcomp comp-status-color (color)
             let
@@ -291,7 +291,7 @@
                 match color
                   (:some value) (assoc base-style :background-color value)
                   (:none) base-style
-          :schema $ quote $ Fn (Option String) (-> respo.schema/Component)
+          :schema $ quote $ Fn (Option String) (-> respo.schema/Component) (:features :io :state)
       :ns $ %{} 'NsEntry $ :code
         quote $ ns app.comp.container $ :require
           hsl.core :refer $ hsl
@@ -357,7 +357,7 @@
                     span $ {} (:inner-text "|Log in")
                       :style $ .merge ui/link
                       :on-click $ on-submit (:username state) (:password state) false
-          :schema $ quote $ Fn respo.schema/States (-> respo.schema/Component)
+          :schema $ quote $ Fn respo.schema/States (-> respo.schema/Component) (:features :io :state)
         'initial-state $ %{} 'CodeEntry
           :code $ quote $ def initial-state (LoginState :username | :password |)
           :schema $ quote LoginState
@@ -440,7 +440,7 @@
                 <> $ match count-members
                   (:some n) (str n)
                   (:none) |
-          :schema $ quote $ Fn Bool (Option Number) (-> respo.schema/Component)
+          :schema $ quote $ Fn Bool (Option Number) (-> respo.schema/Component) (:features :io :state)
       :ns $ %{} 'NsEntry $ :code
         quote $ ns app.comp.navigation $ :require
           respo.util.format :refer $ hsl
@@ -499,7 +499,7 @@
           :schema $ quote $ Fn (Option String)
             Map Number $ Option String
             -> respo.schema/Component
-            :features :io
+            :features :io :state
         'refresh-location! $ %{} 'CodeEntry
           :code $ quote $ defn refresh-location! ()
             js-ffi.browser/location-replace! $ str
